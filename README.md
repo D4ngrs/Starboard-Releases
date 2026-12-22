@@ -1,0 +1,32 @@
+# Starboard
+
+A free second screen and in-game overlay for Star Citizen on Windows. This page only holds the setup files.
+
+**This is an unofficial Star Citizen app, not affiliated with the Cloud Imperium group of companies.** Starboard is an independent project, neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
+
+## What it does
+- Shows live information about you and your ship from the game's official telemetry interface.
+- Gives you button pages, on your PC or on a phone or tablet in your home network. Every action is one you press yourself.
+- Shows an overlay over the game that you arrange yourself. It starts and closes with the game.
+
+## What to know first
+- Windows 10 or 11, 64-bit, and Star Citizen with telemetry turned on in its settings.
+- The setup file isn't signed, so Windows may warn that the publisher is unknown.
+- Windows asks for admin rights to install, to update, and once for the overlay, which needs them to notice your key presses while the game is active.
+- Early version: expect rough edges.
+
+## Your data
+- Game data and settings stay on your PC and on the devices you connect yourself. Nothing is collected, and there are no accounts, ads or tracking.
+- Starboard asks GitHub for new versions when it starts and every six hours. GitHub sees your IP address, as with any website.
+- Settings are in `%APPDATA%\Starboard`. Uninstalling leaves them there; delete that folder to remove them.
+
+## Install
+Download `Starboard-Setup-<version>.exe` from [Releases](../../releases/latest) and run it. Later versions show up in Starboard itself.
+
+## Help and privacy questions
+Open an [issue](../../issues). Please don't post your passphrase or your device link.
+
+## Legal
+Game content and materials belong to their respective owners. Star Citizen®, Roberts Space Industries® and Cloud Imperium® are registered trademarks of Cloud Imperium Rights LLC. Official site: [robertsspaceindustries.com](https://robertsspaceindustries.com/).
+
+No game files are in the download. During setup, Starboard copies icons and a font from your own game installation for use on your PC only.
