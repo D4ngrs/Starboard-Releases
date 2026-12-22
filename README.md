@@ -27,12 +27,14 @@ Download `Starboard-Setup-<version>.exe` from [Releases](../../releases/latest) 
 Open an [issue](../../issues). Please don't post your passphrase or your device link.
 
 ## Disclaimer & Legal Notice
+<img src="made-by-the-community.png" width="96" height="96" alt="Star Citizen: Made by the Community">
+
 This is an unofficial Star Citizen app, not affiliated with the Cloud Imperium group of companies. All content on this project not authored by its host or users are property of their respective owners.
 
-Star Citizen®, Roberts Space Industries®, and Cloud Imperium® are registered trademarks of Cloud Imperium Rights LLC.
+This site is not endorsed by or affiliated with the Cloud Imperium or Roberts Space Industries group of companies. All game content and materials are copyright Cloud Imperium Rights LLC and Cloud Imperium Rights Ltd. Star Citizen®, Squadron 42®, Roberts Space Industries®, and Cloud Imperium® are registered trademarks of Cloud Imperium Rights LLC. All rights reserved.
 
 ### Game Assets & Local Extraction
-- **No Bundled Game Files:** Starboard does not include, host, or redistribute any copyrighted icons, fonts, textures, or assets belonging to Cloud Imperium Games or its third-party licensors.
+- **No Bundled Game Files:** Starboard does not include, host, or redistribute any copyrighted icons, fonts, textures, or assets belonging to Cloud Imperium Games or its third-party licensors. The only exception is the official "Made by the Community" badge from the Star Citizen Fankit.
 - **Local Read-Only Access:** Visual assets and fonts displayed within the interface are read locally on your device from your own existing Star Citizen installation (`Data.p4k`) for personal display purposes only.
 - **Non-Commercial:** Starboard is completely free, open to all users, and is not monetized in any way.
 
