@@ -5,9 +5,10 @@ A free second screen and in-game overlay for Star Citizen on Windows. This page 
 **This is an unofficial Star Citizen app, not affiliated with the Cloud Imperium group of companies.** Starboard is an independent project, neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
 
 ## What it does
-- Shows live information about you and your ship from the game's official telemetry interface.
+- Shows live information about you and your ship from the game's official telemetry interface, in four designs and nine colour themes.
 - Gives you button pages, on your PC or on a phone or tablet in your home network. Every action is one you press yourself.
 - Shows an overlay over the game that you arrange yourself. It starts and closes with the game.
+- Has a demo that plays a made-up flight, so you can look around without the game, and a short tour.
 
 ## What to know first
 - Windows 10 or 11, 64-bit, and Star Citizen with telemetry turned on in its settings.
@@ -21,7 +22,7 @@ A free second screen and in-game overlay for Star Citizen on Windows. This page 
 - Settings are in `%APPDATA%\Starboard`. Uninstalling leaves them there; delete that folder to remove them.
 
 ## Install
-Download `Starboard-Setup-<version>.exe` from [Releases](../../releases/latest) and run it. Later versions show up in Starboard itself.
+Download `Starboard-Setup-<version>.exe` from [Releases](../../releases/latest) and run it. Later versions show up in Starboard itself, which asks before it installs them. What's new in each version is on the [Releases](../../releases) page.
 
 ## Help and privacy questions
 Open an [issue](../../issues). Please don't post your passphrase or your device link.
