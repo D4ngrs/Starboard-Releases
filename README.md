@@ -31,7 +31,7 @@ Open an [issue](../../issues). Please don't post your passphrase or your device 
 
 This is an unofficial Star Citizen app, not affiliated with the Cloud Imperium group of companies. All content on this project not authored by its host or users are property of their respective owners.
 
-This site is not endorsed by or affiliated with the Cloud Imperium or Roberts Space Industries group of companies. All game content and materials are copyright Cloud Imperium Rights LLC and Cloud Imperium Rights Ltd. Star Citizen®, Squadron 42®, Roberts Space Industries®, and Cloud Imperium® are registered trademarks of Cloud Imperium Rights LLC. All rights reserved.
+Starboard is not endorsed by or affiliated with the Cloud Imperium or Roberts Space Industries group of companies. All game content and materials are copyright Cloud Imperium Rights LLC and Cloud Imperium Rights Ltd. Star Citizen®, Squadron 42®, Roberts Space Industries®, and Cloud Imperium® are registered trademarks of Cloud Imperium Rights LLC. All rights reserved.
 
 ### Game Assets & Local Extraction
 - **No Bundled Game Files:** Starboard does not include, host, or redistribute any copyrighted icons, fonts, textures, or assets belonging to Cloud Imperium Games or its third-party licensors. The only exception is the official "Made by the Community" badge from the Star Citizen Fankit.
