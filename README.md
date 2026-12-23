@@ -6,9 +6,13 @@ A free second screen and in-game overlay for Star Citizen on Windows. The setup 
 
 ![Starboard's Info page during the demo flight: ship, vitals, shields and warnings change live](media/demo.gif)
 
-| Arrange the overlay | Four designs, nine colour themes |
-|---|---|
-| ![The Overlay page with panels placed on a preview of the screen](media/overlay.png) | ![The Info page in the Hologram design and the Buttons page in the Terminal design](media/designs.png) |
+**Four designs, nine colour themes.** The same page at the same moment, cut into five of the 36 combinations:
+
+![One Info page in five slices: Glass, Hologram, Terminal, Clean and Hologram again, each in another colour](media/designs.png)
+
+**Arrange the overlay** on a preview of your screen:
+
+![The Overlay page with panels placed on a preview of the screen](media/overlay.png)
 
 All pictures show the app itself with its built-in demo playing. The game icons in them belong to Cloud Imperium; Starboard doesn't include them, it takes them from your own installation.
 
