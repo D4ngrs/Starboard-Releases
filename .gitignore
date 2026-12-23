@@ -1,0 +1,41 @@
+config.json
+__pycache__/
+.pytest_cache/
+*.jsonl
+*.log
+Icons/
+*.streamDeckProfile
+.superpowers/
+src/web/sc-icons/
+
+# The in-game overlay's Electron (npm install in overlay/)
+overlay/node_modules/
+
+# Game screenshots for the Overlay tab (taken by the HUD; never committed)
+screenshots/
+
+# The app shell's Electron (npm install in app/) and its builds
+app/node_modules/
+app/dist/
+
+# The build (scripts/build_app.ps1)
+packaging/node_modules/
+/dist/
+/build/
+
+# Which settings the HUD uses (written by app/copies.js)
+.hud-data-dir
+
+# Kept on the development PC only: the user's layouts, the game's SDK, old designs and plans
+/layouts.json
+/session.json
+/starcitizen-sdk-*/
+/docs/mockups/
+/docs/superpowers/
+/docs/overlay-reference/
+/docs/handoff-history.md
+/SC-TEL-SPEC.md
+
+# The official Fankit: RSI artwork, never in the repository
+/Fankit*
+/src/web/makers/

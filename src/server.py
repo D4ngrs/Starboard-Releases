@@ -1,0 +1,1414 @@
+import argparse
+import asyncio
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import quote
+
+import grpc
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, ConfigDict, Field
+from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from src import app_paths  # noqa: E402  (needs ROOT on sys.path first)
+RESOURCES = app_paths.resource_dir()
+sys.path.insert(0, str(RESOURCES / "gen"))
+
+from sc.game.telemetry.v1 import types_pb2
+from src.action_names import action_label, group_label
+from src.afk import AfkTimer
+from src.button_pages import DEFAULT_PAGE_LAYOUTS, page_for_player, page_list
+from src.info_pages import DEFAULT_INFO_LAYOUTS, INFO_GRID, info_page_for, info_page_list
+from src.overlay_pages import OVERLAY_PREFIX, OVERLAY_TILES, default_overlay_layout, overlay_page_list, page_of
+from src.button_states import STATE_SOURCES, action_icon, frame_states
+from src.info_payload import BalanceTracker, ContractTracker, DamageTracker, DrainTracker, VitalsTracker, gauge_fraction, info_payload
+from src.game_log import PlayTime, game_logs
+from src.page_layouts import phone_layout, phone_pages_view, phone_view, save_tablet, tablet_layout
+from src.demo import Trackers, demo_afk, demo_frame, demo_scan
+from src.scanner import PAGES as SCAN_PAGES, PARTS as SCAN_PARTS, Scanner, scan_info, teach, try_out
+import src.config_store as config_store
+import src.screenshots as screenshots
+import src.game_assets as game_assets
+from src.client import (
+	load_passphrase,
+	list_triggerable_actions,
+	mock_frames,
+	telemetry_frames,
+	trigger_game_action,
+)
+
+
+frames = None
+passphrase = None
+mock_mode = False
+lan_enabled = os.environ.get("SC_LAN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+app_token = ""
+afk_timer = AfkTimer(time.monotonic())
+scanner = Scanner()
+screen_reading = {"scan": False, "vtol": False}  # the settings, read at the start and when they change
+vtol_unsent = False  # the ship flies, and the telemetry has no VTOL state
+vtol_ships = set()  # ships whose VTOL symbol was on once: only there a missing symbol means "off", not "has none"
+clients = set()
+LAYOUT_PATH = app_paths.layouts_path()
+DEFAULT_LAYOUT = {
+	"view": "default",
+	"widgets": [
+		{"id": "gear", "label": "Landing Gear", "action_name": "v_toggle_landing_system", "hold_ms": 0, "fire_on": "press", "col": 1, "row": 1, "colspan": 4, "rowspan": 2},
+		{"id": "lights", "label": "Lights", "action_name": "v_lights", "hold_ms": 0, "fire_on": "press", "col": 5, "row": 1, "colspan": 4, "rowspan": 2},
+	]
+}
+DEFAULT_HUD_LAYOUT = {
+	"view": "hud",
+	"widgets": [
+		{"id": "shields", "label": "Shields", "x": 24, "y": 24, "w": 216, "h": 96},
+		{"id": "hydrogen", "label": "Hydrogen", "x": 264, "y": 24, "w": 168, "h": 96},
+		{"id": "boost", "label": "Boost", "x": 456, "y": 24, "w": 168, "h": 96},
+		{"id": "weapons", "label": "Weapons", "x": 648, "y": 24, "w": 216, "h": 96},
+		{"id": "afk", "label": "AFK kick", "x": 24, "y": 144, "w": 288, "h": 96},
+	]
+}
+DEFAULT_OVERLAY_LAYOUT = {
+	"view": "overlay-hud",
+	"widgets": [
+		{"id": "shields", "label": "Shields", "x": 24, "y": 24, "w": 216, "h": 96},
+		{"id": "hydrogen", "label": "Hydrogen", "x": 264, "y": 24, "w": 168, "h": 96},
+		{"id": "boost", "label": "Boost", "x": 456, "y": 24, "w": 168, "h": 96},
+		{"id": "weapons", "label": "Weapons", "x": 648, "y": 24, "w": 216, "h": 96},
+		{"id": "afk", "label": "AFK kick", "x": 24, "y": 144, "w": 288, "h": 96},
+		{"id": "hunger", "label": "Hunger", "x": 336, "y": 144, "w": 168, "h": 96},
+		{"id": "thirst", "label": "Thirst", "x": 528, "y": 144, "w": 168, "h": 96},
+		{"id": "atmosphere", "label": "Atmosphere", "x": 720, "y": 144, "w": 216, "h": 96},
+	]
+}
+latest = {
+	"sequence": 0,
+	"game": "disconnected",
+	"game_mode": "",
+	"menu_open": False,
+	"actor": False,
+	"vehicle": False,
+	"weapons": False,
+	"vehicle_name": "",
+	"gear": "missing",
+	"lights": False,
+	"engines": False,
+	"shields": False,
+	"shield_level": None,
+	"shield_faces": [],
+	"hydrogen_fuel": None,
+	"boost_reserves": None,
+	"countermeasures": [],
+	"weapons_ready": 0,
+	"hunger": None,
+	"thirst": None,
+	"breathable_atmosphere": None,
+	"locomotion": "",
+	"crew_role": "",
+	"frozen": False,
+	"demo": False,
+}
+hud_control = {
+	"visible": True,
+	"editing": False,
+	"quit": False,  # set by POST {"quit": true}: the native HUD exits (it may run elevated)
+	"screenshot": False,  # set by the Overlay tab's Take picture; the HUD grabs the game and clears it
+	"pictures": 0,  # goes up with every picture that arrived, so the page knows when its own is there
+	"camera_reset": False,  # the Overlay tab's "Reset to first person": the HUD resets its F4 tracking and clears it
+}
+# The Overlay tab's live status (server memory only): the HUD's last heartbeat, the overlay page's viewport (kept
+# after the HUD stops so the preview keeps its shape) and a counter that goes up on every overlay layout or setting
+# change, so the running overlay reloads within its 300 ms control poll.
+HUD_RUNNING_SECONDS = 3.0
+hud_last_seen = None
+overlay_viewport = None
+overlay_version = 0
+
+
+def bump_overlay_version():
+	global overlay_version
+	overlay_version += 1
+
+
+class TriggerRequest(BaseModel):
+	action_name: str
+	hold_ms: int = 0
+
+
+class LayoutRequest(BaseModel):
+	view: str = "default"
+	widgets: list
+	cols: int | None = None  # button page panel size in cells
+	rows: int | None = None
+	screens: int | None = Field(default=None, ge=1, le=20)  # a phone page's
+
+
+class CopyLayoutRequest(BaseModel):
+	to: list[str]
+
+
+class AfkRequest(BaseModel):
+	warning_seconds: int
+
+
+class HudControlRequest(BaseModel):
+	visible: bool | None = None
+	editing: bool | None = None
+	quit: bool | None = None
+	screenshot: bool | None = None
+	camera_reset: bool | None = None
+
+
+class ViewportRequest(BaseModel):
+	width: int = Field(ge=200, le=10000)
+	height: int = Field(ge=200, le=10000)
+
+
+def grpc_error(error):
+	"""A message for the player: what went wrong talking to the game."""
+	code = error.code()
+	if code == grpc.StatusCode.UNAUTHENTICATED:
+		return "The telemetry passphrase is wrong or was regenerated: enter the new one in Settings → Game connection"
+	if code == grpc.StatusCode.UNAVAILABLE:
+		return "Can't reach the game: Star Citizen isn't running or telemetry is off"
+	if code == grpc.StatusCode.RESOURCE_EXHAUSTED:
+		return "Too many requests: wait a second and try again"
+	return f"The game reported an error ({code.name.lower() if code else 'unknown'}): {error.details()}"
+
+
+# What a trigger result means for the player, by TriggerGameActionStatus.
+TRIGGER_MESSAGES = {
+	"TRIGGER_GAME_ACTION_STATUS_UNKNOWN_ACTION": "The game doesn't know this action",
+	"TRIGGER_GAME_ACTION_STATUS_MAP_INACTIVE": "Not available here: wrong seat or mode for this action",
+	"TRIGGER_GAME_ACTION_STATUS_RATE_LIMITED": "Too fast: wait a moment and press again",
+	"TRIGGER_GAME_ACTION_STATUS_FAILED": "The game couldn't do that",
+	"TRIGGER_GAME_ACTION_STATUS_HOLD_NOT_ALLOWED": "This action can't be held: set Hold to 0",
+	"TRIGGER_GAME_ACTION_STATUS_FILTERED": "Blocked by the game right now (menu, cutscene, or you can't act)",
+}
+
+
+@asynccontextmanager
+async def lifespan(app):
+	task = asyncio.create_task(stream_frames())
+	try:
+		yield
+	finally:
+		stop_demo()
+		scanner.stop()
+		task.cancel()
+		await asyncio.gather(task, return_exceptions=True)
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+def load_app_token():
+	global app_token
+	app_token = os.environ.get("SC_APP_TOKEN", "").strip()
+	if app_token:
+		return app_token
+	app_token = str(config_store.load_config().get("app_token", "")).strip()
+	if not app_token:
+		app_token = secrets.token_urlsafe(24)
+		config_store.update_config({"app_token": app_token})
+	return app_token
+
+
+def local_ipv4():
+	"""This PC's address in the home network, for the link on a tablet or phone."""
+	found = []
+	try:
+		with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+			probe.connect(("8.8.8.8", 80))
+			found.append(probe.getsockname()[0])
+	except OSError:
+		pass
+	try:
+		found += [entry[4][0] for entry in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
+	except OSError:
+		pass
+	return home_address(found)
+
+
+def home_address(addresses):
+	"""The address other devices at home can reach. addresses: the internet's way out first; with a VPN that is the VPN's
+	own address (10.x), which they can't."""
+	def rank(address):
+		if address.startswith("192.168."):
+			return 3 if address.startswith("192.168.56.") else 0  # .56: VirtualBox
+		if address.startswith("10."):
+			return 1
+		if address.startswith("172.") and 16 <= int(address.split(".")[1]) <= 31:
+			return 2  # often a virtual machine's network
+		return 4
+	usable = [address for address in addresses if not address.startswith(("127.", "169.254."))]
+	return min(usable, key=rank, default="127.0.0.1")  # the first of equals
+
+
+TOKEN_COOKIE = "sc_token"
+
+
+def valid_request_token(request):
+	"""LAN on: the app token as ?token= or as the cookie the page load sets (module imports carry no query)."""
+	if not lan_enabled:
+		return True
+	given = request.query_params.get("token", "") or request.cookies.get(TOKEN_COOKIE, "")
+	return bool(app_token) and secrets.compare_digest(given, app_token)
+
+
+def require_api_token(request):
+	if lan_enabled and not valid_request_token(request):
+		raise HTTPException(status_code=401, detail="Invalid app token")
+
+
+WEB_DIR = RESOURCES / "src" / "web"
+ASSETS_PREFIX = "sc-icons/"  # the game's own icons, parts and font: served from the data folder when packaged
+
+
+def token_query(request):
+	"""The ?token=... the page was opened with, for its asset URLs (empty when LAN is off)."""
+	token = request.query_params.get("token", "") if request else ""
+	return f"?token={quote(token)}" if token else ""
+
+
+def web_file(path):
+	"""A file under src/web for a URL path, or None (outside the folder, missing or a folder)."""
+	base = WEB_DIR
+	if path.startswith(ASSETS_PREFIX):
+		base, path = app_paths.assets_dir(), path[len(ASSETS_PREFIX):]
+	try:
+		file = (base / path).resolve()
+	except (OSError, ValueError):
+		return None
+	if not file.is_file() or base.resolve() not in file.parents:
+		return None
+	return file
+
+
+def web_page(name, request):
+	"""An HTML page from src/web with the token filled into its asset URLs."""
+	html = (WEB_DIR / name).read_text(encoding="utf-8")
+	response = HTMLResponse(html.replace("{{TOKEN_QUERY}}", token_query(request)), headers={"Cache-Control": "no-cache"})
+	if lan_enabled and app_token:
+		response.set_cookie(TOKEN_COOKIE, app_token, httponly=True, samesite="strict")
+	return response
+
+
+def afk_warning_seconds():
+	return config_store.public_settings(config_store.load_config(), os.environ)["afk_warning_seconds"]
+
+
+def icon_dir():
+	"""Button icons: PNGs in Icons/white (the SCK3 pack, not in git). config.json "icon_dir" overrides."""
+	configured = config_store.load_config().get("icon_dir")
+	return (ROOT / configured) if configured else app_paths.icon_pack_dir()
+
+
+def list_icons(directory):
+	"""Icon names (file stems), drawn icons first, the text-only "-text" tiles after."""
+	if not directory.is_dir():
+		return []
+	names = [path.stem for path in directory.glob("*.png") if path.is_file()]
+	return sorted(names, key=lambda name: (name.lower().endswith("text"), name.lower()))
+
+
+def icon_path(directory, name):
+	"""The file for an icon name, or None: only names that list_icons returns, never a path."""
+	if not name or "/" in name or "\\" in name or ".." in name:
+		return None
+	path = directory / f"{name}.png"
+	return path if path.is_file() and path.parent == directory else None
+
+
+def load_layout(view="default"):
+	if view == "hud":
+		active = active_hud_layout_name()
+		if active == "Default":
+			if not LAYOUT_PATH.exists():
+				return DEFAULT_HUD_LAYOUT.copy()
+			try:
+				with LAYOUT_PATH.open("r", encoding="utf-8") as layout_file:
+					layouts = json.load(layout_file)
+				return layouts.get("hud", DEFAULT_HUD_LAYOUT)
+			except (OSError, json.JSONDecodeError):
+				return DEFAULT_HUD_LAYOUT
+		if not LAYOUT_PATH.exists():
+			return DEFAULT_HUD_LAYOUT.copy()
+		try:
+			with LAYOUT_PATH.open("r", encoding="utf-8") as layout_file:
+				layouts = json.load(layout_file)
+			return layouts.get(HUD_LAYOUT_PREFIX + active, DEFAULT_HUD_LAYOUT)
+		except (OSError, json.JSONDecodeError):
+			return DEFAULT_HUD_LAYOUT
+	if not LAYOUT_PATH.exists():
+		return default_layout_for(view)
+	try:
+		with LAYOUT_PATH.open("r", encoding="utf-8") as layout_file:
+			layouts = json.load(layout_file)
+		if view == "hud":
+			return layouts.get(view, DEFAULT_HUD_LAYOUT)
+		return layouts.get(view, default_layout_for(view))
+	except (json.JSONDecodeError, OSError):
+		return default_layout_for(view)
+
+
+def default_layout_for(view):
+	if page_of(view):
+		return default_overlay_layout(page_of(view))
+	for defaults in (DEFAULT_PAGE_LAYOUTS, DEFAULT_INFO_LAYOUTS):
+		if view in defaults:
+			return json.loads(json.dumps(defaults[view]))
+	return DEFAULT_LAYOUT
+
+
+def has_default_page(view):
+	return view in DEFAULT_PAGE_LAYOUTS or view in DEFAULT_INFO_LAYOUTS
+
+
+def save_layout(layout):
+	layouts = {}
+	if LAYOUT_PATH.exists():
+		try:
+			with LAYOUT_PATH.open("r", encoding="utf-8") as layout_file:
+				layouts = json.load(layout_file)
+		except (json.JSONDecodeError, OSError):
+			layouts = {}
+	layouts[layout["view"]] = layout
+	with LAYOUT_PATH.open("w", encoding="utf-8") as layout_file:
+		json.dump(layouts, layout_file, indent="\t")
+	if layout["view"].startswith(OVERLAY_PREFIX):
+		bump_overlay_version()
+	return layout
+
+
+HUD_LAYOUT_PREFIX = "hud-layout:"
+
+
+def active_hud_layout_name():
+	return str(config_store.load_config().get("active_hud_layout", "Default")).strip() or "Default"
+
+
+drain_trackers = {}  # "food" / "water" -> DrainTracker, across frames
+contract_tracker = ContractTracker()  # the game sends contract details once per revision
+balance_tracker = BalanceTracker()  # the aUEC change of this play session; main() gives it its file
+play_time = PlayTime(lambda: game_logs(config_store.load_config().get("game_p4k")))  # time played, from the game's log (read only)
+damage_tracker = DamageTracker()  # real hits, from shield and hull drops
+vitals_tracker = VitalsTracker()  # your own hits, bleeding, healing, downed, dead
+
+
+GAME_STATE_LOG = app_paths.logs_dir() / "game_states.jsonl"
+last_game_state = None
+
+
+def log_game_state(payload):
+	"""Append each change of game state, menu flag, game mode, zone and vehicle (what the game sends is checked in game)."""
+	global last_game_state
+	you = payload["info"]["you"]
+	state = (payload["game"], payload["menu_open"], payload["game_mode"], you["armistice"], you["jurisdiction"],
+		payload["vehicle"], payload["vehicle_name"], payload["info"]["ship"]["type"], payload["info_page"])
+	if state == last_game_state:
+		return
+	last_game_state = state
+	try:
+		with GAME_STATE_LOG.open("a", encoding="utf-8") as log_file:
+			log_file.write(json.dumps({"t": time.strftime("%H:%M:%S"), "game": state[0], "menu_open": state[1], "game_mode": state[2],
+				"armistice": state[3], "jurisdiction": state[4], "location": you["location"],
+				"vehicle": state[5], "vehicle_name": state[6], "vehicle_type": state[7], "page": state[8]}) + "\n")
+	except OSError:
+		pass
+
+
+def at_the_stick(frame):
+	"""Whether the player may see the flight HUD: turrets have another one, without the VTOL symbol. The seat's name or role
+	doesn't say who flies (some co-pilots do, as "crew"): the game sends flight data only to who controls the ship."""
+	actor = frame.actor.state
+	turret = frame.HasField("turret") or actor.crew_role == types_pb2.ACTOR_CREW_ROLE_GUNNER or actor.operator_mode == types_pb2.ACTOR_OPERATOR_MODE_TURRET
+	return not turret and frame.HasField("vehicle") and frame.vehicle.state.HasField("flight")
+
+
+def read_vtol(ship, flight, states, flying=True):
+	"""Fill in the VTOL state from the HUD's symbol where the telemetry doesn't send it."""
+	global vtol_unsent
+	vtol_unsent = flying and bool(flight) and flight["vtol"] is None
+	seen = scanner.vtol_state() if vtol_unsent and scanner.ship == ship else None
+	if seen == "on" and ship not in vtol_ships:
+		vtol_ships.add(ship)
+		config_store.update_config({"vtol_ships": sorted(vtol_ships)})
+	if seen and ship in vtol_ships:
+		flight["vtol"] = states["vtol"] = "deployed" if seen == "on" else "retracted"
+
+
+def scan_jobs():
+	"""What the screen is read for right now."""
+	if mock_mode or latest["game"] != "GAME_STATE_IN_GAME":
+		return set()
+	jobs = {"scan"} if screen_reading["scan"] and latest["info_page"] in SCAN_PAGES else set()
+	return jobs | {"vtol"} if screen_reading["vtol"] and vtol_unsent else jobs
+
+
+def frame_payload(frame, demo=None):
+	"""One frame as the views get it. demo: the demo's own Trackers, in place of the player's."""
+	game_state = "GAME_STATE_UNSPECIFIED"
+	game_mode = ""
+	menu_open = False
+	if frame.HasField("game"):
+		game_state = types_pb2.GameState.Name(frame.game.state)
+		game_mode = frame.game.game_mode
+		menu_open = frame.game.menu_open
+
+	vehicle_name = ""
+	gear = "missing"
+	lights = False
+	engines = False
+	shields = False
+	shield_level = None
+	shield_faces = []
+	hydrogen_fuel = None
+	boost_reserves = None
+	countermeasures = []
+	weapons_ready = 0
+	hunger = None
+	thirst = None
+	breathable_atmosphere = None
+	locomotion = ""
+	crew_role = ""
+	if frame.HasField("actor"):
+		locomotion = types_pb2.ActorLocomotionState.Name(frame.actor.state.locomotion)
+		crew_role = types_pb2.ActorCrewRole.Name(frame.actor.state.crew_role)
+		vitals = frame.actor.vitals
+		hunger = gauge_fraction(vitals.hunger)
+		thirst = gauge_fraction(vitals.thirst)
+		# proto3 omits false: with an actor present, a missing flag means not breathable.
+		breathable_atmosphere = frame.actor.environment.breathable_atmosphere
+	if frame.HasField("vehicle"):
+		vehicle_name = frame.vehicle.state.name
+		lights = frame.vehicle.state.lights_enabled
+		if frame.vehicle.state.HasField("flight"):
+			flight_state = frame.vehicle.state.flight.state
+			if flight_state.HasField("gear"):
+				gear = types_pb2.VehicleComponentDeploymentState.Name(
+					flight_state.gear
+				)
+			flight = frame.vehicle.state.flight
+			if flight.HasField("instruments"):
+				hydrogen_fuel = flight.instruments.hydrogen_fuel
+				boost_reserves = flight.instruments.boost.reserves
+		if frame.vehicle.state.HasField("power"):
+			engines = frame.vehicle.state.power.engines
+			shields = frame.vehicle.state.power.shield_generators
+		if frame.vehicle.state.HasField("shields"):
+			shield_level = frame.vehicle.state.shields.level
+			shield_faces = list(frame.vehicle.state.shields.faces)
+	if frame.HasField("weapons"):
+		for weapon in frame.weapons.weapons:
+			if weapon.ready_to_fire:
+				weapons_ready += 1
+		for countermeasure in frame.weapons.countermeasures:
+			countermeasures.append({
+				"type": types_pb2.Countermeasures.CountermeasureType.Name(countermeasure.type),
+				"amount": countermeasure.amount,
+			})
+
+	states = frame_states(frame)
+	info = info_payload(frame)
+	info["contract"] = (demo.contract if demo else contract_tracker).update(frame)
+	info["ship"]["damage"] = (demo.damage if demo else damage_tracker).update(info["ship"])
+	events = [types_pb2.GameEvent.GameEventType.Name(e.type) for e in frame.events.events] if frame.HasField("events") else []
+	info["you"]["state"] = (demo.vitals if demo else vitals_tracker).update(info["you"]["health"], events)
+	drains = demo.drains if demo else drain_trackers
+	now_s = frame.header.game_time_unix_ms / 1000 if frame.header.game_time_unix_ms else time.monotonic()
+	you = info["you"]
+	you["food_minutes"] = drains.setdefault("food", DrainTracker()).update(you["hunger"], now_s)
+	you["water_minutes"] = drains.setdefault("water", DrainTracker()).update(you["thirst"], now_s)
+	ship = info["ship"]
+	ship["hydrogen_minutes"] = drains.setdefault(f"hydrogen {ship['name']}", DrainTracker()).update(ship["hydrogen_fuel"], now_s) if ship["name"] else None
+	player = frame.actor.state.player_name if frame.HasField("actor") else ""
+	balance = demo.balance if demo else balance_tracker
+	from_log = not demo and not mock_mode
+	played = play_time.minutes(time.time()) if from_log else None
+	if from_log and not play_time.looked:
+		you["uec_session"] = None  # known within a second
+	else:
+		you["uec_session"] = balance.update(you["uec"], player, time.time(), play_time.found if from_log else None)
+	you["session_minutes"] = played if played is not None else balance.minutes(time.time())  # without a log: since Starboard saw you
+	if demo:
+		signature, info["rock"] = demo_scan(time.monotonic() - demo_started)
+		info["scan"] = scan_info(signature) if signature else None
+	else:
+		info["scan"], info["rock"] = scanner.info(), scanner.rock_info()
+		read_vtol(vehicle_name, info["flight"], states, at_the_stick(frame))
+	operator_mode = types_pb2.ActorOperatorMode.Name(frame.actor.state.operator_mode) \
+		if frame.HasField("actor") and frame.actor.state.HasField("operator_mode") else None
+	return {
+		"sequence": frame.header.sequence,
+		"game": game_state,
+		"game_mode": game_mode,
+		"menu_open": menu_open,
+		"actor": frame.HasField("actor"),
+		"vehicle": frame.HasField("vehicle"),
+		"weapons": frame.HasField("weapons"),
+		"vehicle_name": vehicle_name,
+		"gear": gear,
+		"lights": lights,
+		"engines": engines,
+		"shields": shields,
+		"shield_level": shield_level,
+		"shield_faces": shield_faces,
+		"hydrogen_fuel": hydrogen_fuel,
+		"boost_reserves": boost_reserves,
+		"countermeasures": countermeasures,
+		"weapons_ready": weapons_ready,
+		"hunger": hunger,
+		"thirst": thirst,
+		"breathable_atmosphere": breathable_atmosphere,
+		"locomotion": locomotion,
+		"crew_role": crew_role,
+		"states": states,
+		"page": page_for_player(locomotion, crew_role),
+		"info_page": info_page_for(locomotion, states.get("master_mode"), operator_mode, info["ship"]["type"]),
+		"frozen": latest["frozen"],
+		"info": info,
+	}
+
+
+@app.get("/api/layouts")
+async def get_layouts(request: Request):
+	require_api_token(request)
+	if not LAYOUT_PATH.exists():
+		return {"layouts": {"default": DEFAULT_LAYOUT}}
+	try:
+		with LAYOUT_PATH.open("r", encoding="utf-8") as layout_file:
+			layouts = json.load(layout_file)
+	except (json.JSONDecodeError, OSError):
+		layouts = {}
+	layouts.setdefault("default", DEFAULT_LAYOUT)
+	return {"layouts": layouts}
+
+
+@app.get("/api/button-pages")
+async def get_button_pages(request: Request):
+	require_api_token(request)
+	return {"pages": page_list()}
+
+
+@app.get("/api/info-pages")
+async def get_info_pages(request: Request):
+	require_api_token(request)
+	return {"pages": info_page_list()}
+
+
+@app.get("/api/overlay-pages")
+async def get_overlay_pages(request: Request):
+	require_api_token(request)
+	return {"pages": overlay_page_list(), "tiles": OVERLAY_TILES}
+
+
+def require_overlay_page(view):
+	"""404 for an "overlay:" view that names no page."""
+	if view.startswith(OVERLAY_PREFIX) and not page_of(view):
+		raise HTTPException(status_code=404, detail="Unknown page")
+
+
+@app.get("/api/button-pages/{view}/default")
+async def get_button_page_default(request: Request, view: str):
+	require_api_token(request)
+	if view not in DEFAULT_PAGE_LAYOUTS:
+		raise HTTPException(status_code=404, detail="Unknown page")
+	return default_layout_for(view)
+
+
+def is_page_view(view):
+	return has_default_page(view) or (view.startswith(("page:", "info:")) and not view.endswith((":phone", ":phone-pages")))
+
+
+def stored_layout(key):
+	"""What layouts.json holds under this key, or None."""
+	try:
+		with LAYOUT_PATH.open("r", encoding="utf-8") as layout_file:
+			return json.load(layout_file).get(key)
+	except (OSError, json.JSONDecodeError):
+		return None
+
+
+def delete_layout_key(key):
+	if not LAYOUT_PATH.exists():
+		return
+	try:
+		with LAYOUT_PATH.open("r", encoding="utf-8") as layout_file:
+			layouts = json.load(layout_file)
+	except (OSError, json.JSONDecodeError):
+		return
+	if layouts.pop(key, None) is not None:
+		with LAYOUT_PATH.open("w", encoding="utf-8") as layout_file:
+			json.dump(layouts, layout_file, indent="\t")
+
+
+def grid_for(view):
+	"""Info pages use the unit grid; button pages every cell."""
+	return INFO_GRID if view.startswith("info:") else None
+
+
+def page_for_device(view, device):
+	"""A button or info page as the device shows it. Phones have a set of their own."""
+	if device == "phone":
+		return phone_layout(load_layout(view), stored_layout(phone_pages_view(view)), stored_layout(phone_view(view)), grid_for(view))
+	return tablet_layout(load_layout(view), grid_for(view))
+
+
+@app.get("/api/layouts/{view}")
+async def get_layout(request: Request, view: str, device: str = "tablet"):
+	require_api_token(request)
+	require_overlay_page(view)
+	if not is_page_view(view):
+		return load_layout(view)
+	return page_for_device(view, device)
+
+
+@app.post("/api/layouts/{view}")
+async def post_layout(request: Request, view: str, layout: LayoutRequest, device: str = "tablet"):
+	require_api_token(request)
+	require_overlay_page(view)
+	layout.view = view
+	if not is_page_view(view):
+		return save_layout(layout.model_dump())
+	posted = layout.model_dump()
+	if device == "phone":
+		save_layout({"view": phone_pages_view(view), "widgets": posted["widgets"], "screens": posted["screens"] or 1})
+	else:
+		save_layout({**save_tablet(load_layout(view), posted), "view": view})
+	return page_for_device(view, device)
+
+
+def copyable(view):
+	"""The family a view can be copied within ("info:" or "overlay:"), or None."""
+	if view.startswith("info:") and is_page_view(view):
+		return "info:"
+	if page_of(view):
+		return OVERLAY_PREFIX
+	return None
+
+
+def copy_layout(source, targets, device="tablet"):
+	"""Copy an info or overlay page's layout onto other pages of the same kind; of an info page the phone's or the
+	tablet's. Not button pages: they hold different buttons per seat. Returns the views written."""
+	family = copyable(source)
+	if not family:
+		raise HTTPException(status_code=404, detail="Unknown page")
+	on_phone = family == "info:" and device == "phone"
+	layout = page_for_device(source, "phone") if on_phone else load_layout(source)
+	written = []
+	for target in dict.fromkeys(targets):
+		if target == source or copyable(target) != family:
+			continue
+		save_layout({**json.loads(json.dumps(layout)), "view": phone_pages_view(target) if on_phone else target})
+		written.append(target)
+	return written
+
+
+@app.post("/api/layouts/{view}/copy")
+async def post_copy_layout(request: Request, view: str, body: CopyLayoutRequest, device: str = "tablet"):
+	require_api_token(request)
+	return {"copied": copy_layout(view, body.to, device)}
+
+
+@app.post("/api/layouts/{view}/reset")
+async def reset_layout(request: Request, view: str, device: str = "tablet"):
+	require_api_token(request)
+	if page_of(view):
+		return save_layout(default_overlay_layout(page_of(view)))
+	if not has_default_page(view):
+		raise HTTPException(status_code=404, detail="Unknown page")
+	if device == "phone":
+		delete_layout_key(phone_pages_view(view))  # filled from the tablet's page again
+	else:
+		save_layout(default_layout_for(view))
+	return page_for_device(view, device)
+
+
+@app.get("/api/afk")
+async def get_afk(request: Request):
+	require_api_token(request)
+	settings = config_store.public_settings(config_store.load_config(), os.environ)
+	status = demo_afk(time.monotonic() - demo_started) if latest["demo"] else afk_timer.status(time.monotonic(), settings["afk_warning_seconds"])
+	status["show_in_hud"] = settings["afk_show_in_hud"]
+	status["show_in_web"] = settings["afk_show_in_web"]
+	return status
+
+
+@app.post("/api/afk/activity")
+async def post_afk_activity(request: Request):
+	"""In-game input seen by the (elevated) native HUD: restart the AFK countdown.
+	Input while tabbed out is never reported, so it does not stop the timer."""
+	require_api_token(request)
+	afk_timer.activity(time.monotonic())
+	return {"ok": True}
+
+
+@app.post("/api/afk")
+async def post_afk(request: Request, afk: AfkRequest):
+	require_api_token(request)
+	warning = max(0, afk.warning_seconds)
+	config_store.update_config({"afk_warning_seconds": warning})
+	return {"warning_seconds": warning}
+
+
+class SettingsRequest(BaseModel):
+	model_config = ConfigDict(extra="forbid")
+	passphrase: str | None = None
+	afk_warning_seconds: int | None = Field(default=None, ge=0, le=900)
+	afk_show_in_hud: bool | None = None
+	afk_show_in_web: bool | None = None
+	hud_visible_when_tabbed_out: bool | None = None
+	lan_enabled: bool | None = None
+	phone_max_width: int | None = Field(default=None, ge=360, le=1200)
+	overlay_scale: float | None = Field(default=None, ge=0.6, le=2.0)
+	overlay_tint: float | None = Field(default=None, ge=0.0, le=0.5)
+	overlay_slant_bottom: float | None = Field(default=None, ge=-15.0, le=15.0)
+	overlay_slant_top: float | None = Field(default=None, ge=-15.0, le=15.0)
+	overlay_style: Literal["default", "aegis", "anvil", "argo", "drake"] | None = None
+	overlay_grid: bool | None = None
+	overlay_snap: bool | None = None
+	overlay_grid_step_x: float | None = Field(default=None, ge=40, le=400)
+	overlay_grid_step_y: float | None = Field(default=None, ge=40, le=400)
+	overlay_grid_origin_x: float | None = Field(default=None, ge=0, le=1000)
+	overlay_grid_origin_y: float | None = Field(default=None, ge=0, le=1440)
+	overlay_grid_fine: int | None = Field(default=None, ge=4, le=16, multiple_of=2)
+	overlay_quantum_idle: bool | None = None
+	overlay_hide_mobiglas: bool | None = None
+	overlay_wide_text: bool | None = None
+	screen_reading: bool | None = None
+	screen_reading_vtol: bool | None = None
+
+
+def read_screen_setting():
+	config = config_store.load_config()
+	settings = config_store.public_settings(config, os.environ)
+	screen_reading.update(scan=settings["screen_reading"], vtol=settings["screen_reading_vtol"])
+	scanner.areas, scanner.taught = settings["scan_areas"], config_store.taught_symbols(config)
+	vtol_ships.update(config.get("vtol_ships") or ())
+
+
+def settings_view():
+	settings = config_store.public_settings(config_store.load_config(), os.environ)
+	settings["lan_active"] = lan_enabled
+	if lan_enabled:
+		settings["lan_url"] = f"http://{local_ipv4()}:8000/?token={app_token}"
+	return settings
+
+
+@app.get("/api/settings")
+async def get_settings(request: Request):
+	require_api_token(request)
+	return settings_view()
+
+
+@app.post("/api/settings")
+async def post_settings(request: Request, changes: SettingsRequest):
+	require_api_token(request)
+	values = changes.model_dump(exclude_none=True)
+	if any(key in values for key in (*config_store.OVERLAY_SETTINGS, "afk_show_in_hud")):
+		bump_overlay_version()
+	if "passphrase" in values:
+		values["passphrase"] = values["passphrase"].strip()
+	config_store.update_config(values)
+	read_screen_setting()
+	return settings_view()
+
+
+# First-run setup (spec 2026-12-21-desktop-app-design.md, "First-run setup"): the game install, the extraction of the
+# game's icons, visor parts and HUD font from it (never bundled), and the passphrase state. The app window's own
+# steps (admin task, start with Windows, import) live in the Electron shell.
+setup_job = {"running": False, "progress": None, "error": None, "missing": []}
+setup_lock = threading.Lock()
+
+
+class SetupGameRequest(BaseModel):
+	model_config = ConfigDict(extra="forbid")
+	p4k: str = Field(min_length=1, max_length=1000)
+
+
+def setup_status():
+	config = config_store.load_config()
+	if setup_job["running"]:
+		assets = "extracting"
+	elif (app_paths.assets_dir() / "hud-font.json").is_file():
+		assets = "ok"
+	else:
+		assets = "missing"
+	return {
+		"game_p4k": config.get("game_p4k") or None,
+		"installs": game_assets.find_installs(),
+		"assets": assets,
+		"progress": setup_job["progress"],
+		"passphrase_set": config_store.public_settings(config, os.environ)["passphrase_set"],
+		"error": setup_job["error"],
+		"missing": setup_job["missing"],
+	}
+
+
+def run_extraction(p4k):
+	def progress(done, total):
+		setup_job["progress"] = [done, total]
+	try:
+		setup_job["missing"] = game_assets.extract(p4k, app_paths.assets_dir(), progress)
+	except Exception as error:  # shown in the setup row; the next try starts clean
+		setup_job["error"] = f"{type(error).__name__}: {error}"
+	finally:
+		setup_job["running"] = False
+		bump_overlay_version()  # open pages reload their data and pick the new files up
+
+
+@app.get("/api/setup/status")
+async def get_setup_status(request: Request):
+	require_api_token(request)
+	return setup_status()
+
+
+@app.post("/api/setup/game")
+async def post_setup_game(request: Request, choice: SetupGameRequest):
+	require_api_token(request)
+	p4k = Path(choice.p4k.strip())
+	if p4k.name.lower() != "data.p4k" or not p4k.is_file():
+		raise HTTPException(status_code=400, detail="Pick the game's Data.p4k")
+	config_store.update_config({"game_p4k": str(p4k)})
+	return setup_status()
+
+
+@app.post("/api/setup/extract")
+async def post_setup_extract(request: Request):
+	require_api_token(request)
+	p4k = config_store.load_config().get("game_p4k")
+	with setup_lock:
+		if setup_job["running"]:
+			raise HTTPException(status_code=409, detail="Already extracting")
+		if not p4k or not Path(p4k).is_file():
+			raise HTTPException(status_code=409, detail="Choose the game folder first")
+		setup_job.update(running=True, progress=None, error=None, missing=[])
+	threading.Thread(target=run_extraction, args=(p4k,), daemon=True).start()
+	return setup_status()
+
+
+@app.get("/api/settings/passphrase")
+async def get_settings_passphrase(request: Request):
+	"""Only for the Settings view's Show button."""
+	require_api_token(request)
+	return {"passphrase": load_passphrase() or ""}
+
+
+@app.post("/api/settings/new-token")
+async def post_new_token(request: Request):
+	global app_token
+	require_api_token(request)
+	app_token = secrets.token_urlsafe(24)
+	config_store.update_config({"app_token": app_token})
+	response = JSONResponse({"lan_url": f"http://{local_ipv4()}:8000/?token={app_token}", "token": app_token})
+	response.set_cookie(TOKEN_COOKIE, app_token, httponly=True, samesite="strict")  # this device stays signed in
+	return response
+
+
+@app.post("/api/telemetry/reconnect")
+async def post_reconnect(request: Request):
+	"""Restart the game stream with the current passphrase, without restarting the server."""
+	global passphrase
+	require_api_token(request)
+	if mock_mode:
+		return {"ok": True}
+	new_passphrase = load_passphrase()
+	if not new_passphrase:
+		raise HTTPException(status_code=400, detail="No telemetry passphrase set")
+	passphrase = new_passphrase
+	stop_demo()
+	latest["game"] = "connecting"
+	set_frames(telemetry_frames(passphrase))
+	return {"ok": True}
+
+
+# ---- Demo (src/demo.py): a made-up trip for every view while the game isn't there ----
+
+demo_task = None
+demo_started = 0.0
+before_demo = {}
+last_frame_at = None  # when the real game last sent something
+
+
+class DemoRequest(BaseModel):
+	on: bool
+
+
+async def play_demo():
+	trackers = Trackers()
+	trackers.prime(demo_started)
+	sequence = 0
+	while True:
+		sequence += 1
+		latest.update(frame_payload(demo_frame(time.monotonic() - demo_started, sequence), trackers))
+		latest.update({"frozen": False, "demo": True})
+		await broadcast(latest)
+		await asyncio.sleep(0.05)
+
+
+def stop_demo():
+	"""Back to what was there before the demo. True when one was playing."""
+	global demo_task
+	if not demo_task:
+		return False
+	demo_task.cancel()
+	demo_task = None
+	latest.clear()
+	latest.update(before_demo)
+	return True
+
+
+@app.post("/api/demo")
+async def post_demo(request: Request, demo: DemoRequest):
+	require_api_token(request)
+	global demo_task, demo_started, before_demo
+	if not demo.on:
+		if stop_demo():
+			await broadcast(latest)
+	elif not demo_task:
+		if last_frame_at is not None and time.monotonic() - last_frame_at < 5:
+			raise HTTPException(status_code=409, detail="The game is running: the views show its data")
+		before_demo = dict(latest)
+		demo_started = time.monotonic()
+		latest["demo"] = True
+		demo_task = asyncio.create_task(play_demo())
+	return {"demo": latest["demo"]}
+
+
+class ScanAreaRequest(BaseModel):
+	part: Literal["signature", "rock", "vtol"]
+	area: list[Annotated[float, Field(ge=0, le=1)]] | None = Field(default=None, min_length=4, max_length=4)
+
+
+@app.post("/api/scan/area")
+async def post_scan_area(request: Request, change: ScanAreaRequest):
+	"""Where to look for one part (fractions of the game's picture: left, top, right, bottom); null is automatic."""
+	require_api_token(request)
+	areas = config_store.scan_areas(config_store.load_config())
+	areas.pop(change.part, None)
+	if change.area:
+		left, top, right, bottom = change.area
+		if right - left < 0.008 or bottom - top < 0.008:
+			raise HTTPException(status_code=400, detail="The area is too small")
+		areas[change.part] = change.area
+	config_store.update_config({"scan_areas": areas})
+	read_screen_setting()
+	return settings_view()
+
+
+@app.post("/api/scan/try/{part}")
+async def post_scan_try(request: Request, part: str):
+	"""Read one picture of the game (raw body) with the part's area. The picture isn't kept."""
+	require_api_token(request)
+	if part not in SCAN_PARTS:
+		raise HTTPException(status_code=404, detail="Unknown part")
+	try:
+		found = await asyncio.to_thread(try_out, await request.body(), part, scanner.areas.get(part), scanner.taught.get(part))
+	except (ValueError, OSError, subprocess.SubprocessError):
+		raise HTTPException(status_code=400, detail="Couldn't read this picture")
+	return {"found": found}
+
+
+@app.post("/api/scan/teach/{symbol}")
+async def post_scan_teach(request: Request, symbol: Literal["vtol"], area: str, split: int):
+	"""Learn a symbol. Body: a picture with it and one without, one after the other; split: the first one's length;
+	area: the frame around it, four parts of the picture. Only the symbol is kept, not the pictures."""
+	require_api_token(request)
+	try:
+		frame = [float(part) for part in area.split(",")]
+	except ValueError:
+		frame = []
+	if len(frame) != 4 or not (0 <= frame[0] < frame[2] <= 1 and 0 <= frame[1] < frame[3] <= 1):
+		raise HTTPException(status_code=400, detail="Draw a frame around the symbol")
+	body = await request.body()
+	if not 0 < split < len(body):
+		raise HTTPException(status_code=400, detail="Two pictures are needed")
+	try:
+		learned = await asyncio.to_thread(teach, body[:split], body[split:], frame)
+	except (ValueError, OSError, subprocess.SubprocessError):
+		raise HTTPException(status_code=400, detail="Couldn't read these pictures")
+	if "problem" in learned:
+		return {"problem": learned["problem"]}
+	config = config_store.load_config()
+	taught, areas = config_store.taught_symbols(config), config_store.scan_areas(config)
+	taught[symbol] = learned["symbol"]
+	x, y = learned["place"]
+	if symbol not in areas or not (areas[symbol][0] < x < areas[symbol][2] and areas[symbol][1] < y < areas[symbol][3]):
+		# A taught symbol is looked for in a frame: around its place, with room for the HUD's movement.
+		high = learned["symbol"]["size"] * 4
+		wide = high * (9 / 16)
+		areas[symbol] = [round(value, 4) for value in (max(0, x - wide), max(0, y - high), min(1, x + wide), min(1, y + high))]
+	config_store.update_config({"taught_symbols": taught, "scan_areas": areas})
+	read_screen_setting()
+	return {"settings": settings_view()}
+
+
+@app.post("/api/scan/forget/{symbol}")
+async def post_scan_forget(request: Request, symbol: Literal["vtol"]):
+	require_api_token(request)
+	taught = config_store.taught_symbols(config_store.load_config())
+	taught.pop(symbol, None)
+	config_store.update_config({"taught_symbols": taught})
+	read_screen_setting()
+	return settings_view()
+
+
+class ScanRequest(BaseModel):
+	signature: int | None = Field(default=None, ge=1000, le=999999)
+
+
+@app.post("/api/scan")
+async def post_scan(request: Request, scan: ScanRequest):
+	"""A signature typed in by hand; null clears it."""
+	require_api_token(request)
+	scanner.set(scan.signature, typed=True)
+	if not latest["demo"]:
+		latest["info"] = {"you": {}, "ship": {}, **(latest.get("info") or {}), "scan": scanner.info()}  # also before the game's first frame
+		await broadcast(latest)
+	return {"scan": scanner.info()}
+
+
+@app.get("/api/telemetry")
+async def get_telemetry(request: Request):
+	require_api_token(request)
+	return latest
+
+
+@app.get("/api/overlay/layout")
+async def get_overlay_layout(request: Request):
+	require_api_token(request)
+	if LAYOUT_PATH.exists():
+		try:
+			with LAYOUT_PATH.open("r", encoding="utf-8") as layout_file:
+				layouts = json.load(layout_file)
+			return layouts.get("overlay-hud", DEFAULT_OVERLAY_LAYOUT)
+		except (OSError, json.JSONDecodeError):
+			pass
+	return DEFAULT_OVERLAY_LAYOUT
+
+
+@app.post("/api/overlay/layout")
+async def post_overlay_layout(request: Request, layout: LayoutRequest):
+	require_api_token(request)
+	layout.view = "overlay-hud"
+	saved = layout.model_dump()
+	return save_layout(saved)
+
+
+@app.post("/api/overlay/layout/reset")
+async def reset_overlay_layout(request: Request):
+	require_api_token(request)
+	layout = json.loads(json.dumps(DEFAULT_OVERLAY_LAYOUT))
+	return save_layout(layout)
+
+
+def control_view():
+	running = hud_last_seen is not None and time.monotonic() - hud_last_seen < HUD_RUNNING_SECONDS
+	return {**hud_control, "running": running, "viewport": overlay_viewport, "overlay_version": overlay_version}
+
+
+@app.get("/api/hud/control")
+async def get_hud_control(request: Request):
+	require_api_token(request)
+	return control_view()
+
+
+@app.post("/api/hud/heartbeat")
+async def post_hud_heartbeat(request: Request):
+	"""The running overlay process reports itself about once a second (the Overlay tab's "running")."""
+	require_api_token(request)
+	global hud_last_seen
+	hud_last_seen = time.monotonic()
+	return {"ok": True}
+
+
+@app.post("/api/overlay/screenshot/{page}")
+async def post_overlay_screenshot(request: Request, page: str):
+	"""A picture of the game window from the HUD (raw PNG body), for the page the game showed."""
+	require_api_token(request)
+	if not page_of(OVERLAY_PREFIX + page):
+		raise HTTPException(status_code=404, detail="Unknown page")
+	try:
+		screenshots.save(page, await request.body())
+	except (OSError, ValueError):
+		raise HTTPException(status_code=400, detail="Not an image")
+	hud_control["pictures"] = hud_control.get("pictures", 0) + 1
+	return {"ok": True}
+
+
+@app.get("/api/overlay/screenshot/{page}")
+async def get_overlay_screenshot(request: Request, page: str, small: int = 0):
+	require_api_token(request)
+	path = screenshots.path_for(page, bool(small)) if page_of(OVERLAY_PREFIX + page) else None
+	if path is None:
+		raise HTTPException(status_code=404, detail="No picture yet")
+	return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/overlay/screenshot-newest")
+async def get_newest_screenshot(request: Request):
+	"""The picture taken last, for whichever page the game showed."""
+	require_api_token(request)
+	path = screenshots.newest()
+	if path is None:
+		raise HTTPException(status_code=404, detail="No picture yet")
+	return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/overlay/viewport")
+async def post_overlay_viewport(request: Request, viewport: ViewportRequest):
+	"""The in-game overlay page's own size in CSS px (display scaling included): the preview's size."""
+	require_api_token(request)
+	global overlay_viewport
+	overlay_viewport = [viewport.width, viewport.height]
+	return {"viewport": overlay_viewport}
+
+
+@app.post("/api/hud/control")
+async def post_hud_control(request: Request, control: HudControlRequest):
+	require_api_token(request)
+	if control.quit is not None:
+		hud_control["quit"] = control.quit
+	if control.visible is not None:
+		hud_control["visible"] = control.visible
+	if control.editing is not None:
+		hud_control["editing"] = control.editing
+		if control.editing:
+			hud_control["visible"] = True
+	if control.screenshot is not None:
+		hud_control["screenshot"] = control.screenshot
+	if control.camera_reset is not None:
+		hud_control["camera_reset"] = control.camera_reset
+	return control_view()
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index(request: Request):
+	require_api_token(request)
+	return web_page("index.html", request)
+
+
+@app.get("/overlay", response_class=HTMLResponse)
+async def overlay_page(request: Request):
+	"""The in-game overlay's page, for its Electron window (src/overlay_window.py)."""
+	require_api_token(request)
+	return web_page("overlay.html", request)
+
+
+@app.get("/web/{path:path}")
+async def web_asset(request: Request, path: str):
+	require_api_token(request)
+	file = web_file(path)
+	if not file:
+		raise HTTPException(status_code=404, detail="Not found")
+	return FileResponse(file, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/button-states")
+async def get_button_states(request: Request):
+	require_api_token(request)
+	return {"sources": STATE_SOURCES}
+
+
+@app.get("/api/icons")
+async def get_icons(request: Request):
+	require_api_token(request)
+	return {"icons": list_icons(icon_dir())}
+
+
+@app.get("/icons/{name}.png")
+async def get_icon(request: Request, name: str):
+	require_api_token(request)
+	path = icon_path(icon_dir(), name)
+	if not path:
+		raise HTTPException(status_code=404, detail="No such icon")
+	return FileResponse(path, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+
+
+MOCK_ACTIONS_PATH = RESOURCES / "src" / "mock_actions.json"  # the game's action list, captured 2026-12-20
+
+
+def describe_actions(actions):
+	"""Add the readable name, group and library icon to the game's action list."""
+	for action in actions:
+		action["label"] = action_label(action["action_name"])
+		action["group"] = group_label(action.get("category"))
+		action["icon"] = action_icon(action["action_name"])
+	return actions
+
+
+@app.get("/api/actions")
+async def get_actions(request: Request):
+	require_api_token(request)
+	if mock_mode:
+		return {"actions": describe_actions(json.loads(MOCK_ACTIONS_PATH.read_text(encoding="utf-8")))}
+	if not passphrase:
+		raise HTTPException(status_code=503, detail="No telemetry passphrase set: enter it in Settings → Game connection")
+	try:
+		actions = await asyncio.to_thread(list_triggerable_actions, passphrase)
+		return {"actions": describe_actions(actions)}
+	except grpc.RpcError as error:
+		raise HTTPException(status_code=503, detail=grpc_error(error))
+
+
+@app.post("/api/actions/trigger")
+async def post_trigger(request: Request, trigger: TriggerRequest):
+	require_api_token(request)
+	if mock_mode or latest["demo"]:  # the demo never presses anything in the game
+		return {
+			"status": "TRIGGER_GAME_ACTION_STATUS_OK",
+			"message": "mock action triggered",
+		}
+	if not passphrase:
+		raise HTTPException(status_code=503, detail="No telemetry passphrase set: enter it in Settings → Game connection")
+	try:
+		started = time.perf_counter()
+		result = await asyncio.to_thread(
+			trigger_game_action,
+			passphrase,
+			trigger.action_name,
+			trigger.hold_ms,
+		)
+		print(f"trigger {trigger.action_name} hold={trigger.hold_ms}ms -> {result['status']} in {(time.perf_counter() - started) * 1000:.0f} ms", flush=True)
+		if result["status"] != "TRIGGER_GAME_ACTION_STATUS_OK":
+			raise HTTPException(status_code=409, detail=TRIGGER_MESSAGES.get(result["status"]) or result["message"] or "The game couldn't do that")
+		return result
+	except grpc.RpcError as error:
+		raise HTTPException(status_code=503, detail=grpc_error(error))
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+	if lan_enabled:
+		token = websocket.query_params.get("token", "")
+		if not secrets.compare_digest(token, app_token):
+			await websocket.close(code=1008)
+			return
+	await websocket.accept()
+	clients.add(websocket)
+	try:
+		await websocket.send_json(latest)
+		while True:
+			await websocket.receive_text()
+	except WebSocketDisconnect:
+		pass
+	finally:
+		clients.discard(websocket)
+
+
+async def broadcast(payload):
+	for websocket in tuple(clients):
+		try:
+			await websocket.send_json(payload)
+		except Exception:
+			clients.discard(websocket)
+
+
+frames_generation = 0
+
+
+def set_frames(new_frames):
+	"""Switch the stream to another frame source (a new passphrase, tests)."""
+	global frames, frames_generation
+	frames = new_frames
+	frames_generation += 1
+
+
+async def stream_frames():
+	global last_frame_at
+	generation = None
+	iterator = iter(())
+	last_sequence = None
+	last_increase = time.monotonic()
+	frozen = False
+
+	while True:
+		if generation != frames_generation:
+			generation = frames_generation
+			iterator = iter(frames)
+			last_sequence = None
+			frozen = False
+		try:
+			frame = await asyncio.to_thread(next, iterator, None)
+		except Exception as error:
+			print(f"Stream error: {error}")
+			await asyncio.sleep(3)
+			continue
+
+		if frame is None or generation != frames_generation:
+			await asyncio.sleep(0.05)
+			continue
+
+		now = last_frame_at = time.monotonic()
+		stop_demo()  # the real game is here
+		sequence = frame.header.sequence
+		if last_sequence is None:
+			last_sequence = sequence
+			last_increase = now
+		elif sequence != last_sequence:  # lower: the game restarted and counts from zero again
+			last_sequence = sequence
+			last_increase = now
+			frozen = False
+		elif not frozen and now - last_increase >= 3:
+			frozen = True
+			print("stream frozen")
+
+		latest.update(frame_payload(frame))
+		log_game_state(latest)
+		latest["frozen"] = frozen
+		afk_timer.set_game_state(latest["game"], now)
+		scanner.want(scan_jobs(), latest["vehicle_name"])
+		await broadcast(latest)
+
+
+def run(mock=False, port=8000):
+	global passphrase, mock_mode, lan_enabled
+	mock_mode = mock
+	if not mock:
+		balance_tracker.load(app_paths.data_dir() / "session.json")
+	lan_enabled = config_store.env_true(os.environ, "SC_LAN_ENABLED") or config_store.load_config().get("lan_enabled") is True
+	load_app_token()
+	read_screen_setting()
+	if mock:
+		set_frames(mock_frames())
+	else:
+		passphrase = load_passphrase()
+		if not passphrase:
+			latest["game"] = "missing passphrase"
+			print("Missing passphrase: set SC_PASSPHRASE or add config.json with a passphrase")
+			set_frames(())
+		else:
+			latest["game"] = "connecting"
+			set_frames(telemetry_frames(passphrase))
+
+	host = "0.0.0.0" if lan_enabled else "127.0.0.1"
+	if lan_enabled:
+		print(f"LAN access enabled: http://{local_ipv4()}:{port}/?token={app_token}")
+	else:
+		print(f"LAN access off: http://127.0.0.1:{port}/")
+	uvicorn.run(app, host=host, port=port)
+
+
+def main(argv=None):
+	parser = argparse.ArgumentParser()
+	parser.add_argument("--mock", action="store_true")
+	parser.add_argument("--port", type=int, default=8000)
+	args = parser.parse_args(argv)
+
+	run(mock=args.mock, port=args.port)
+
+
+if __name__ == "__main__":
+	main()

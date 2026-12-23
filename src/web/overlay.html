@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Starboard Overlay</title>
+<!-- The in-game overlay, served at /overlay: shown by src/hud_overlay.py in a see-through Electron window over the game. -->
+<link rel="stylesheet" href="/web/overlay.css{{TOKEN_QUERY}}">
+</head>
+<body>
+<svg id="grid" hidden></svg>
+<div id="panels"></div>
+<div id="edit_bar" hidden>
+	<span id="edit_page"></span>
+	<!-- Menus are in the page, not native popups: the overlay window never takes focus. -->
+	<div class="ov-menu-wrap">
+		<button type="button" id="edit_add">Add tile…</button>
+		<div id="edit_add_menu" class="ov-menu" hidden></div>
+	</div>
+	<div class="ov-menu-wrap">
+		<button type="button" id="edit_copy">Copy to…</button>
+		<div id="edit_copy_menu" class="ov-menu" hidden></div>
+	</div>
+	<button type="button" id="edit_reset">Reset page</button>
+	<span class="ov-hint">Click a panel for its settings. F10 to finish</span>
+</div>
+<div id="toasts"></div>
+<script type="module" src="/web/overlay.js{{TOKEN_QUERY}}"></script>
+</body>
+</html>

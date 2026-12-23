@@ -1,0 +1,575 @@
+// The page panel: page tabs, Follow game, the panel, button presses and live state icons.
+// It serves two surfaces: the Buttons view (button pages) and the Info view (info pages).
+import { GRID, api, el, iconUrl, isPhone, onTelemetry, telemetry, toast, withToken } from "./core.js";
+import { GAME, gameIcon } from "./game-icons.js";
+import { SAFETY_DONE_MS, press, safetyTaps, tapsSoFar } from "./safety.js";
+import { FAST_TILES, TILES, TILE_GROUPS, fitTile, tileFitHtml, tileHtml, updateTile } from "./tiles.js";
+import { withSampleScan, withSampleShip } from "./sample.js";
+import { applyParts } from "./tile-text.js";
+import { bindPress, watchSwipe } from "./touch.js";
+
+export const DEFAULT_COLS = 36;
+const params = new URLSearchParams(location.search);
+
+/** What differs between the Buttons and the Info view; the panel and editor are shared. */
+const SURFACES = {
+	buttons: {
+		pagesUrl: "/api/button-pages", payloadKey: "page", prefix: "page:", followKey: "sc_page_follow", savedKey: "sc_page",
+		followTitle: "Switch pages with where you are (on foot, pilot, crew seat, turret)", editTitle: "Edit buttons",
+	},
+	info: {
+		pagesUrl: "/api/info-pages", payloadKey: "info_page", prefix: "info:", followKey: "sc_info_follow", savedKey: "sc_info_page",
+		followTitle: "Switch pages with where you are (on foot, ship SCM, ship NAV)", editTitle: "Edit info tiles",
+	},
+};
+/** Per surface: its pages, the player's page there, its Follow game switch, the page last shown. */
+const surfaceState = {};
+for (const [name, surface] of Object.entries(SURFACES)) {
+	surfaceState[name] = { pages: null, playerPage: null, followGame: localStorage.getItem(surface.followKey) !== "false", view: null };
+}
+
+/** Shared with the editor. */
+export const B = {
+	layout: { view: "default", widgets: [] },
+	// On a phone a page has several screens to swipe through; layout.widgets is always the one shown. Else there is one.
+	screens: [[]],
+	screen: 0,
+	surface: null,  // "buttons" or "info", set by setSurface()
+	device: isPhone() ? "phone" : "tablet",
+	editing: false,
+	pages: [],
+	playerPage: null,
+	followGame: true,
+	states: {},
+	sources: [],
+	actionSource: {},
+	icons: [],
+	scale: 1,
+	editHooks: null,  // set by the editor: { decorate(element, widget), beforeRender(), afterRender() }
+};
+
+/** The page's widgets, screen by screen. The editor replaces layout.widgets, so the shown screen is taken from there. */
+export function allScreens() {
+	B.screens[B.screen] = B.layout.widgets;
+	return B.screens;
+}
+
+export function adoptLayout(loaded, view, screen = 0) {
+	const screens = Array.from({ length: loaded.screens || 1 }, () => []);
+	for (const widget of loaded.widgets) screens[loaded.screens ? widget.screen || 0 : 0].push(widget);
+	useScreens(screens, screen, { ...loaded, view });
+}
+
+export function useScreens(screens, screen, layout = B.layout) {
+	B.screens = screens;
+	B.screen = Math.max(0, Math.min(screens.length - 1, screen));
+	B.layout = layout;
+	B.layout.widgets = screens[B.screen];
+}
+
+export function normalizeWidget(widget) {
+	if (widget.col == null) widget.col = Math.max(1, Math.round((widget.x || 16) / GRID) + 1);
+	if (widget.row == null) widget.row = Math.max(1, Math.round((widget.y || 16) / GRID) + 1);
+	if (widget.colspan == null) widget.colspan = Math.max(1, Math.round((widget.w || 160) / GRID));
+	if (widget.rowspan == null) widget.rowspan = Math.max(1, Math.round((widget.h || 72) / GRID));
+	if (widget.fire_on !== "release") widget.fire_on = "press";
+	if (!widget.kind) widget.kind = "button";
+	return widget;
+}
+
+// ---- State icons ----------------------------------------------------------
+
+export function widgetSource(widget) {
+	const choice = widget.state || "auto";
+	if (choice === "none") return null;
+	if (choice === "auto") return B.actionSource[widget.action_name] || null;
+	return B.sources.find(source => source.id === choice) || null;
+}
+
+function offIcon(source) {
+	const key = Object.keys(source.icons).find(state => !source.active.includes(state) && source.icons[state]);
+	return source.icons[key] || Object.values(source.icons).find(Boolean) || null;
+}
+
+/** The icon the button shows now: the state's icon, else the chosen icon, else the state's off icon. */
+export function widgetIconName(widget) {
+	const source = widgetSource(widget);
+	const value = source ? B.states[source.id] : undefined;
+	const sck3 = source && B.icons.length ? source.icons[value] || widget.icon || offIcon(source) : widget.icon || null;
+	// The game's own icon where there is one (src/web/game-icons.js), once the game icons are extracted.
+	const game = B.gameIcons && (sck3 || source) ? gameIcon(sck3, source && source.id, value) : null;
+	return game || sck3;
+}
+
+/** True when the state supplies the icons, so picking an icon makes no sense. */
+export function stateSuppliesIcons(widget) {
+	const source = widgetSource(widget);
+	return Boolean(source && Object.values(source.icons).some(Boolean));
+}
+
+function actionToSend(widget) {
+	const source = widgetSource(widget);
+	if (source && source.off_action && source.active.includes(B.states[source.id])) return source.off_action;
+	return widget.action_name;
+}
+
+function applyWidgetState(element, widget) {
+	const source = widgetSource(widget);
+	const value = source ? B.states[source.id] : undefined;
+	const on = Boolean(source && source.active.includes(value));
+	element.classList.toggle("state-on", on);
+	element.classList.toggle("has-state", Boolean(source && value !== undefined));
+	const oneIcon = Boolean(source && source.icons.on && source.icons.on === source.icons.off) || Boolean(source && !source.icons.on && widget.icon);
+	const iconName = widgetIconName(widget);
+	element.classList.toggle("state-ring", on && oneIcon && Boolean(iconName) && !iconName.startsWith(GAME));  // game icons show it by colour
+	element.title = source && value === undefined ? `${widget.label}: the game doesn't report this here` : widget.label;
+	element.classList.toggle("state-moving", Boolean(source && (source.moving || []).includes(value)));
+	element.classList.toggle("state-unknown", Boolean(source && value === undefined));
+}
+
+let renderedIcons = "";
+function updateButtonStates(states) {
+	B.states = states || {};
+	if (B.editing) return;  // never rebuild the panel under a drag
+	const wanted = B.layout.widgets.map(widget => widgetIconName(widget) || "").join("|");
+	if (wanted !== renderedIcons) {
+		render();
+		return;
+	}
+	for (const widget of B.layout.widgets) {
+		const element = document.querySelector(`#canvas .widget[data-id="${CSS.escape(widget.id)}"]`);
+		if (element) applyWidgetState(element, widget);
+	}
+}
+
+// ---- Panel ----------------------------------------------------------------
+
+export function deviceCols() {
+	return B.layout.cols || DEFAULT_COLS;
+}
+
+export function neededRows() {
+	return Math.max(4, ...B.layout.widgets.map(widget => widget.row + widget.rowspan - 1));
+}
+
+export function neededCols() {
+	return Math.max(4, ...B.layout.widgets.map(widget => widget.col + widget.colspan - 1));
+}
+
+function iconImage(name, label) {
+	if (name.startsWith(GAME)) {
+		// A game icon: a single-colour shape that takes the button's state colour (app.css, .game-icon).
+		const box = el("span", "icon game-icon");
+		const shape = el("i", "sc-ic");
+		shape.style.setProperty("--u", `url('${withToken(`/web/sc-icons/${name.slice(GAME.length)}.svg`)}')`);
+		box.appendChild(shape);
+		return box;
+	}
+	const image = el("img", "icon");
+	image.src = iconUrl(name);
+	image.alt = "";
+	image.draggable = false;
+	image.addEventListener("error", () => image.replaceWith(document.createTextNode(label)));  // icon pack missing: show the label
+	return image;
+}
+
+/** Fit the panel into the window. A phone's page fills what the bars leave, so nothing scrolls; others shrink only when too wide. */
+export function applyPanelSize() {
+	const canvas = document.getElementById("canvas");
+	const wrap = document.getElementById("canvas_wrap");
+	const phonePage = B.device === "phone", onPhone = isPhone();
+	// The border stays one cell away from the lowest and the rightmost widget.
+	const cols = Math.max(deviceCols(), phonePage ? 1 : neededCols() + 1);
+	const dropRoom = B.editing ? (B.surface === "info" ? 6 : 4) : 0;  // room below to drop a widget while editing
+	const rows = phonePage ? B.layout.rows || neededRows() + 1 : neededRows() + 1 + dropRoom;
+	const width = cols * GRID;
+	const height = rows * GRID;
+	canvas.style.width = width + "px";
+	canvas.style.height = height + "px";
+	if (!wrap.clientWidth) return;  // hidden or not laid out yet: the observer below fits it once it has a width
+	const available = Math.max(100, wrap.clientWidth - 2);
+	const fit = available / width;
+	B.scale = onPhone ? Math.min(fit, Math.max(100, wrap.clientHeight - 2) / height) : Math.min(1, fit);
+	canvas.style.transform = B.scale !== 1 ? `scale(${B.scale})` : "";
+	canvas.style.marginLeft = onPhone ? Math.max(0, (available - width * B.scale) / 2) + "px" : "";
+	wrap.style.height = onPhone ? "" : Math.ceil((height + 2) * B.scale) + "px";
+	wrap.classList.toggle("scaled", B.scale !== 1);
+	document.getElementById("swipe_bar").style.width = onPhone ? "" : Math.round(width * B.scale) + "px";
+}
+window.addEventListener("resize", () => applyPanelSize());
+// Fit again whenever the panel's room changes (sidebar hidden or shown, view switched, window resized).
+let lastWrapSize = "";
+new ResizeObserver(entries => {
+	const { width, height } = entries[0].contentRect, size = `${Math.round(width)}x${isPhone() ? Math.round(height) : ""}`;
+	if (width && size !== lastWrapSize) { lastWrapSize = size; applyPanelSize(); }
+}).observe(document.getElementById("canvas_wrap"));
+
+function flash(button) {
+	button.classList.remove("fired");
+	void button.offsetWidth;  // restart the flash
+	button.classList.add("fired");
+}
+
+async function trigger(widget) {
+	const actionName = actionToSend(widget);
+	if (!actionName) return;
+	try {
+		await api("/api/actions/trigger", { method: "POST", body: { action_name: actionName, hold_ms: widget.hold_ms || 0 } });
+	} catch (error) {
+		toast(error.message);
+	}
+}
+
+/** Safety press (safety.js): dots for the taps needed, and what is still missing. */
+function addSafety(button, widget, taps) {
+	button.classList.add("guard");
+	const dots = el("span", "taps");
+	dots.setAttribute("aria-hidden", "true");
+	for (let i = 0; i < taps; i++) dots.appendChild(el("i"));
+	const hint = el("span", "tap-hint");
+	hint.setAttribute("role", "status");
+	button.append(dots, hint);
+	showTaps(button, tapsSoFar(widget.id), taps);
+	button.title = `${widget.label}: tap ${taps} times`;
+}
+
+function showTaps(button, count, taps, text = "") {
+	button.querySelectorAll(".taps i").forEach((dot, i) => dot.classList.toggle("hit", i < count));
+	button.querySelector(".tap-hint").textContent = text || (count ? `Tap ${taps - count} more` : "");
+}
+
+/** Count a tap; true when it was the last one needed. */
+function safetyPress(button, widget, taps) {
+	const result = press(widget.id, taps, Date.now(), () => {
+		// The page may have been rebuilt since the tap: reset the button that is there now.
+		const now = document.querySelector(`#canvas .widget[data-id="${CSS.escape(widget.id)}"] button.guard`);
+		if (now) showTaps(now, 0, taps);
+	});
+	showTaps(button, result.count, taps, result.fire ? "Sent" : "");
+	if (result.fire) setTimeout(() => showTaps(button, 0, taps), SAFETY_DONE_MS);
+	return result.fire;
+}
+
+const SHIP_TILES = new Set([...TILE_GROUPS.Ship, ...TILE_GROUPS.Flight, ...TILE_GROUPS.Warnings]);
+
+export function render() {
+	const canvas = document.getElementById("canvas");
+	if (B.editHooks) B.editHooks.beforeRender();
+	canvas.textContent = "";
+	for (const widget of B.layout.widgets) normalizeWidget(widget);
+	applyPanelSize();
+	renderedIcons = B.layout.widgets.map(widget => widgetIconName(widget) || "").join("|");
+	for (const widget of B.layout.widgets) {
+		const element = el("div", "widget");
+		element.dataset.id = widget.id;
+		const iconName = widget.kind === "button" ? widgetIconName(widget) : null;
+		element.style.left = (widget.col - 1) * GRID + "px";
+		element.style.top = (widget.row - 1) * GRID + "px";
+		element.style.width = widget.colspan * GRID + "px";
+		element.style.height = widget.rowspan * GRID + "px";
+		if (iconName) element.classList.add("has-icon");
+		if (iconName && widget.show_label) element.classList.add("with-label");
+		if (widget.kind === "info") {
+			element.classList.add("info");
+			applyParts(element, widget, TILES[widget.tile]);
+		}
+		else if (widget.kind !== "button") element.classList.add("tile");
+		applyWidgetState(element, widget);
+		if (widget.kind === "info") {
+			// While editing, ship tiles show a sample ship when the player isn't in one, so they can be sized.
+			const { info, sample } = B.editing && SHIP_TILES.has(widget.tile) ? withSampleShip(telemetry && telemetry.info)
+				: B.editing && TILE_GROUPS.Mining.includes(widget.tile) ? withSampleScan(telemetry && telemetry.info) : { info: telemetry && telemetry.info, sample: false };
+			element.classList.toggle("sample", sample);
+			element.innerHTML = tileFitHtml(tileHtml(widget.tile, info));
+			if (B.editing) B.editHooks.decorate(element, widget);
+		} else if (B.editing) {
+			if (iconName) {
+				element.appendChild(iconImage(iconName, widget.label));
+				if (widget.show_label) element.appendChild(el("span", "widget-label", widget.label));
+			}
+			else element.appendChild(el("span", "widget-label", widget.label));
+			B.editHooks.decorate(element, widget);
+		} else if (widget.kind !== "button") {
+			element.appendChild(el("span", "widget-label", widget.label));
+		} else {
+			const button = el("button");
+			button.type = "button";
+			if (iconName) {
+				button.setAttribute("aria-label", widget.label);
+				button.appendChild(iconImage(iconName, widget.label));
+				if (widget.show_label) button.appendChild(el("span", "widget-label", widget.label));  // popover: Icon and text
+			} else {
+				button.textContent = widget.label;
+			}
+			const taps = safetyTaps(widget);
+			if (taps > 1) addSafety(button, widget, taps);
+			const fire = () => {
+				if (taps > 1 && !safetyPress(button, widget, taps)) return;
+				flash(button);
+				trigger(widget);
+			};
+			bindPress(button, widget.fire_on === "release", fire);
+			element.appendChild(button);
+		}
+		canvas.appendChild(element);
+		if (widget.kind === "info") fitTile(element);  // measured once it is in the page
+	}
+	renderSwipeBar();
+	if (B.editHooks) B.editHooks.afterRender();
+}
+
+// ---- A phone's screens ------------------------------------------------------
+
+const lastScreen = new Map();  // page -> the screen last shown there
+
+/** Another screen of the page. It slides in from the side it lies on. */
+export function showScreen(number) {
+	const from = B.screen, canvas = document.getElementById("canvas");
+	canvas.style.translate = "";
+	if (number === from || number < 0 || number >= B.screens.length) return;
+	useScreens(allScreens(), number);
+	lastScreen.set(B.layout.view, number);
+	if (B.editHooks) B.editHooks.screenShown();
+	render();
+	if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+	canvas.animate([{ translate: `${(number > from ? 1 : -1) * 60}% 0`, opacity: 0 }, { translate: "0 0", opacity: 1 }], { duration: 170, easing: "ease-out" });
+}
+
+function renderSwipeBar() {
+	const bar = document.getElementById("swipe_bar");
+	bar.hidden = B.device !== "phone";
+	bar.classList.toggle("single", B.screens.length < 2);
+	const dots = document.getElementById("swipe_dots");
+	dots.textContent = "";
+	B.screens.forEach((_, number) => {
+		const dot = el("button");
+		dot.type = "button";
+		dot.setAttribute("aria-label", `Page ${number + 1} of ${B.screens.length}`);
+		dot.setAttribute("aria-pressed", String(number === B.screen));
+		dot.addEventListener("click", () => showScreen(number));
+		dots.appendChild(dot);
+	});
+}
+
+function initSwipe() {
+	const canvas = document.getElementById("canvas");
+	const watch = (area, allowed) => watchSwipe(area, {
+		allowed: event => B.device === "phone" && B.screens.length > 1 && allowed(event),
+		drag(dx) {
+			const end = dx < 0 ? B.screen === B.screens.length - 1 : B.screen === 0;
+			canvas.style.translate = `${end ? dx / 5 : dx}px 0`;  // nothing further that way: it only gives a little
+		},
+		done(step) {
+			canvas.style.translate = "";
+			if (step) showScreen(B.screen + step);
+		},
+	});
+	watch(document.getElementById("swipe_bar"), () => true);
+	watch(document.getElementById("canvas_wrap"), event => !B.editing && event.pointerType !== "mouse");
+}
+
+// A new design draws the gauges differently: build the page again.
+// While another view is open the tiles can't be measured, so that waits until this one shows.
+let designStale = false;
+document.addEventListener("designchange", () => {
+	designStale = Boolean(B.surface) && !document.getElementById("canvas").offsetWidth;
+	if (B.surface && !designStale) render();
+});
+document.addEventListener("viewchange", () => requestAnimationFrame(() => {
+	if (!designStale || !document.getElementById("canvas").offsetWidth) return;
+	designStale = false;
+	render();
+}));
+
+// ---- Pages ----------------------------------------------------------------
+
+/** Refresh the info tiles on the page from a telemetry frame: four times a second, moving gauges with every frame. */
+let lastTileUpdate = 0, lastFastUpdate = 0;
+function updateInfoTiles(data) {
+	const now = Date.now(), all = now - lastTileUpdate >= 240;
+	if (B.editing || (!all && now - lastFastUpdate < 40)) return;
+	if (all) lastTileUpdate = now;
+	lastFastUpdate = now;
+	for (const widget of B.layout.widgets) {
+		if (widget.kind !== "info" || (!all && !FAST_TILES.has(widget.tile))) continue;
+		const element = document.querySelector(`#canvas .widget[data-id="${CSS.escape(widget.id)}"]`);
+		const html = tileHtml(widget.tile, data && data.info);
+		const box = element && element.querySelector(":scope > .tile-fit");
+		if (!box) continue;
+		const fixed = Boolean(box.querySelector(":scope > .g-svg"));  // a drawing of one size: nothing to fit again
+		if (updateTile(box, html) && !(fixed && box.querySelector(":scope > .g-svg"))) fitTile(element);
+	}
+}
+
+export function currentPage() {
+	return B.pages.find(page => page.view === B.layout.view) || null;
+}
+
+function renderPageBar() {
+	const tabs = document.getElementById("page_tabs");
+	const select = document.getElementById("page_select");
+	tabs.textContent = "";
+	select.textContent = "";
+	for (const page of B.pages) {
+		const here = page.id === B.playerPage;
+		const button = el("button", here ? "player-here" : "", page.label);
+		button.type = "button";
+		button.setAttribute("aria-pressed", String(page.view === B.layout.view));
+		if (here) button.title = "You are here";
+		button.addEventListener("click", () => pickPage(page));
+		tabs.appendChild(button);
+		const option = new Option(here ? `${page.label} •` : page.label, page.view);
+		select.add(option);
+	}
+	select.value = B.layout.view;
+	// Every page's name lies in the same place and only this page's shows, so the title is always as wide as the longest
+	// one and the tabs behind it never move.
+	const title = document.getElementById("page_title");
+	title.textContent = "";
+	for (const page of B.pages) title.appendChild(el("span", page.view === B.layout.view ? "current" : "", page.label));
+	const follow = document.getElementById("page_follow");
+	follow.setAttribute("aria-pressed", String(B.followGame));
+}
+
+function pickPage(page) {
+	if (page.id !== B.playerPage) setFollow(false);  // picking a page by hand stops following, until switched back on
+	showPage(page.view);
+}
+
+function setFollow(value) {
+	B.followGame = value;
+	surfaceState[B.surface].followGame = value;
+	localStorage.setItem(SURFACES[B.surface].followKey, String(value));
+	renderPageBar();
+	if (value) followPlayer();
+}
+
+function followPlayer() {
+	if (!B.followGame || B.editing || !B.playerPage) return;
+	const page = B.pages.find(item => item.id === B.playerPage);
+	if (page && page.view !== B.layout.view) showPage(page.view);
+}
+
+let pageRequest = 0;
+export async function showPage(view) {
+	const surface = B.surface;
+	if (B.editHooks) await B.editHooks.flush();  // never lose an edit on the old page
+	if (surface !== B.surface) return;  // the view changed meanwhile: this page belongs to the other one
+	const request = ++pageRequest;
+	let loaded;
+	try {
+		loaded = await api(`/api/layouts/${encodeURIComponent(view)}?device=${B.device}`);
+	} catch (error) {
+		toast(error.message);
+		return;
+	}
+	if (request !== pageRequest || surface !== B.surface) return;  // a newer switch, or a view switch, won
+	adoptLayout(loaded, view, lastScreen.get(view) || 0);
+	if (surface) {
+		surfaceState[surface].view = view;
+		localStorage.setItem(SURFACES[surface].savedKey, view);
+	}
+	if (B.editHooks) B.editHooks.pageLoaded();
+	renderPageBar();
+	render();
+}
+
+async function loadPages(name) {
+	try {
+		surfaceState[name].pages = (await api(SURFACES[name].pagesUrl)).pages || [];
+	} catch (error) {
+		toast(error.message);
+	}
+}
+
+/** The page to open on a surface: the player's page when following, else the one last shown, else the first. */
+function startView(name) {
+	const state = surfaceState[name];
+	const pages = state.pages || [];
+	const has = view => pages.some(page => page.view === view);
+	const asked = params.get("view");
+	// A ?view= link wins on the first open: info pages in Info, any other layout in Buttons (as before Info had pages).
+	if (asked && !state.view && (name === "info" ? asked.startsWith("info:") && has(asked) : !asked.startsWith("info:"))) return asked;
+	const following = state.followGame && pages.find(page => page.id === state.playerPage);
+	if (following) return following.view;
+	for (const view of [state.view, localStorage.getItem(SURFACES[name].savedKey)]) if (view && has(view)) return view;
+	return pages.length ? pages[0].view : "default";
+}
+
+let surfaceChain = Promise.resolve();
+/** Show the panel as the Buttons or the Info view. Edit mode ends first, so nothing is saved to the other view's page. */
+export function setSurface(name) {
+	surfaceChain = surfaceChain.then(() => switchSurface(name)).catch(error => toast(error.message));
+	return surfaceChain;
+}
+
+async function switchSurface(name) {
+	if (name === B.surface) return;
+	if (B.editHooks) await (B.editing ? B.editHooks.stop({ follow: false }) : B.editHooks.flush());
+	pageRequest++;  // a page load of the old view still in flight is dropped
+	const state = surfaceState[name];
+	if (!state.pages) await loadPages(name);
+	// Everything about the view changes at once, after the waits: no page load or follow sees a half-switched view.
+	B.surface = name;
+	B.pages = state.pages || [];
+	B.playerPage = state.playerPage;
+	B.followGame = state.followGame;
+	const section = document.getElementById("view_buttons");
+	section.dataset.surface = name;
+	document.getElementById("page_follow").title = SURFACES[name].followTitle;
+	const edit = document.getElementById("edit_start");
+	edit.title = SURFACES[name].editTitle;
+	edit.setAttribute("aria-label", SURFACES[name].editTitle);
+	for (const id of ["page_tabs", "page_select"]) document.getElementById(id).setAttribute("aria-label", name === "info" ? "Info page" : "Button page");
+	await showPage(startView(name));
+}
+
+async function loadStateSources() {
+	try {
+		B.icons = (await api("/api/icons")).icons || [];
+		B.gameIcons = await fetch(withToken("/web/sc-icons/thrust.svg")).then(response => response.ok, () => false);  // the server allows no HEAD
+		B.sources = (await api("/api/button-states")).sources || [];
+	} catch (error) {
+		return;
+	}
+	B.actionSource = {};
+	for (const source of B.sources) for (const action of source.actions) B.actionSource[action] = source;
+	if (!B.editing) render();
+}
+
+export function setDevice(device) {
+	B.device = device;
+	document.getElementById("view_buttons").dataset.device = device;
+	return showPage(B.layout.view);
+}
+
+export function initButtons() {
+	initSwipe();
+	B.device = isPhone() ? "phone" : "tablet";  // settings (phone width) are loaded by now
+	document.getElementById("page_follow").addEventListener("click", () => setFollow(!B.followGame));
+	document.getElementById("page_select").addEventListener("change", event => {
+		const page = B.pages.find(item => item.view === event.target.value);
+		if (page) pickPage(page);
+	});
+	window.addEventListener("devicechange", () => {
+		if (!B.editing) setDevice(isPhone() ? "phone" : "tablet");
+	});
+	document.getElementById("view_buttons").dataset.device = B.device;
+	onTelemetry(data => {
+		updateButtonStates(data.states);
+		updateInfoTiles(data);
+		for (const [name, surface] of Object.entries(SURFACES)) {
+			const page = data[surface.payloadKey];
+			if (page) surfaceState[name].playerPage = page;
+		}
+		const page = B.surface && data[SURFACES[B.surface].payloadKey];
+		if (page && page !== B.playerPage) {
+			B.playerPage = page;
+			renderPageBar();
+			followPlayer();
+		}
+	});
+	loadStateSources();
+}
+
+export { followPlayer, renderPageBar };

@@ -1,0 +1,28 @@
+{
+	"appId": "app.starboard.desktop",
+	"productName": "Starboard",
+	"directories": { "output": "dist" },
+	"electronDist": "node_modules/electron/dist",
+	"files": ["*.js", "package.json"],
+	"npmRebuild": false,
+	"publish": null,
+	"extraResources": [
+		{ "from": "../dist/starboard-backend", "to": "backend" },
+		{ "from": "../overlay/main.js", "to": "overlay/main.js" },
+		{ "from": "icon", "to": "icon", "filter": ["*.png"] },
+		{ "from": "../build/licenses", "to": "licenses" }
+	],
+	"win": {
+		"target": ["nsis"],
+		"icon": "icon/starboard-icon-large.png",
+		"requestedExecutionLevel": "asInvoker"
+	},
+	"nsis": {
+		"oneClick": false,
+		"perMachine": true,
+		"allowToChangeInstallationDirectory": true,
+		"deleteAppDataOnUninstall": false,
+		"include": "../packaging/installer.nsh",
+		"artifactName": "Starboard-Setup-${version}.${ext}"
+	}
+}

@@ -1,0 +1,331 @@
+// Settings view: one card per section; every control saves as soon as it changes.
+import { api, el, onConnection, onTelemetry, settings, toast, updateDevice } from "./core.js";
+import { DESIGNS, THEMES, applyDesign, applyTheme, currentDesign, currentTheme } from "./look.js";
+import { openLookWindow } from "./look-window.js";
+import { openScanAreas } from "./scan-areas.js";
+import { fillFirewall, initSetup, refreshSetup } from "./setup.js";
+
+const $ = id => document.getElementById(id);
+let socketUp = false;
+let lastData = null;
+
+/** A card with an id, for the tour (tour-logic.js). */
+function named(id, card) {
+	card.id = id;
+	return card;
+}
+
+export function section(title, ...children) {
+	const box = el("section", "card settings-card");
+	box.appendChild(el("h2", "label", title));
+	for (const child of children) box.appendChild(child);
+	return box;
+}
+
+export function field(labelText, control, note) {
+	const row = el("label", "setting");
+	const text = el("span", "setting-text");
+	text.appendChild(el("span", "setting-label", labelText));
+	if (note) text.appendChild(el("span", "setting-note", note));
+	row.appendChild(text);
+	row.appendChild(control);
+	return row;
+}
+
+export function toggle(key) {
+	const input = el("input", "switch");
+	input.type = "checkbox";
+	input.role = "switch";
+	input.dataset.key = key;
+	input.addEventListener("change", () => save({ [key]: input.checked }));
+	return input;
+}
+
+export function number(key, min, max) {
+	const input = el("input", "number");
+	input.type = "number";
+	input.min = String(min);
+	input.max = String(max);
+	input.dataset.key = key;
+	input.addEventListener("change", () => {
+		const value = Number(input.value);
+		if (!Number.isFinite(value) || value < min || value > max) {
+			toast(`Enter a number from ${min} to ${max}`);
+			input.value = String(settings[key]);
+			return;
+		}
+		save({ [key]: Math.round(value) });
+	});
+	return input;
+}
+
+/** A slider with its value beside it; saves when let go (dragging only updates the shown value). */
+export function slider(key, min, max, step, format) {
+	const box = el("span", "setting-slider");
+	const input = el("input", "slider");
+	input.type = "range";
+	input.min = String(min);
+	input.max = String(max);
+	input.step = String(step);
+	input.dataset.key = key;
+	const shown = el("span", "setting-value", "");
+	shown.dataset.valueFor = key;
+	shown.dataset.format = format;
+	const show = () => { shown.textContent = formatValue(format, Number(input.value)); };
+	input.addEventListener("input", show);
+	input.addEventListener("change", () => save({ [key]: Number(input.value) }));
+	box.append(input, shown);
+	return box;
+}
+
+export function formatValue(format, value) {
+	if (format === "percent") return Math.round(value * 100) + "%";
+	if (format === "deg") return (value > 0 ? "+" : "") + value.toFixed(1) + "°";
+	if (format === "px") return Math.round(value) + " px";
+	if (format === "count") return String(Math.round(value));
+	return value.toFixed(2) + "×";
+}
+
+export function choice(key, options) {
+	const select = el("select", "setting-select");
+	select.dataset.key = key;
+	for (const [value, label] of options) select.add(new Option(label, value));
+	select.addEventListener("change", () => save({ [key]: select.value }));
+	return select;
+}
+
+export async function save(changes) {
+	try {
+		Object.assign(settings, await api("/api/settings", { method: "POST", body: changes }));
+		updateDevice();
+	} catch (error) {
+		toast(error.message);
+	}
+	fill();
+}
+
+function connectionText() {
+	if (!socketUp) return "Starboard not reachable";
+	if (!lastData) return "Waiting…";
+	if (lastData.game === "missing passphrase") return "No passphrase set";
+	if (!lastData.game.startsWith("GAME_STATE_")) return "Not connected";
+	if (lastData.demo) return "Demo playing, not connected";
+	if (lastData.frozen) return "Connected · no updates from the game";
+	return lastData.game === "GAME_STATE_IN_GAME" ? "Connected · in game" : "Connected";
+}
+
+function build() {
+	const view = $("view_settings");
+	view.textContent = "";
+	const head = el("div", "settings-head");
+	const tour = el("button", "", "Show the tour");
+	tour.type = "button";
+	tour.id = "settings_tour";
+	tour.addEventListener("click", () => document.dispatchEvent(new Event("starttour")));
+	head.append(el("h1", "page-title view-title", "Settings"), tour);
+	view.appendChild(head);
+	const grid = el("div", "settings-grid");
+
+	// 1. Game connection
+	const status = el("p", "setting-status", "");
+	status.id = "settings_connection";
+	const passphrase = el("input");
+	passphrase.type = "password";
+	passphrase.id = "settings_passphrase";
+	passphrase.autocomplete = "off";
+	passphrase.placeholder = "Telemetry passphrase";
+	passphrase.setAttribute("aria-label", "Telemetry passphrase");
+	const show = el("button", "ghost", "Show");
+	show.type = "button";
+	show.id = "settings_passphrase_show";
+	show.addEventListener("click", async () => {
+		if (passphrase.type === "text") {
+			passphrase.type = "password";
+			show.textContent = "Show";
+			return;
+		}
+		try {
+			if (!passphrase.value) passphrase.value = (await api("/api/settings/passphrase")).passphrase;
+			passphrase.type = "text";
+			show.textContent = "Hide";
+		} catch (error) {
+			toast(error.message);
+		}
+	});
+	const reconnect = el("button", "primary", "Save and reconnect");
+	reconnect.type = "button";
+	reconnect.id = "settings_reconnect";
+	reconnect.addEventListener("click", async () => {
+		try {
+			if (!settings.passphrase_from_env) {
+				const value = passphrase.value.trim();
+				if (!value && !settings.passphrase_set) {
+					toast("Enter the telemetry passphrase first");
+					return;
+				}
+				if (value) await api("/api/settings", { method: "POST", body: { passphrase: value } });
+			}
+			await api("/api/telemetry/reconnect", { method: "POST" });
+			Object.assign(settings, await api("/api/settings"));
+			status.textContent = "Reconnecting…";
+			refreshSetup();
+		} catch (error) {
+			toast(error.message);
+		}
+	});
+	const passRow = el("div", "setting-inline");
+	passRow.append(passphrase, show);
+	const envNote = el("p", "setting-note", "Set by the SC_PASSPHRASE environment variable");
+	envNote.id = "settings_env_note";
+	const hint = el("p", "setting-note", "The game shows the passphrase in its telemetry settings. Enter the new one here when it changes.");
+	const theme = el("select", "theme-select");
+	for (const t of THEMES) theme.add(new Option(t.name, t.id));
+	theme.value = currentTheme();
+	theme.addEventListener("change", () => applyTheme(theme.value));
+	const design = el("select", "theme-select");
+	for (const d of DESIGNS) design.add(new Option(d.name, d.id));
+	design.value = currentDesign();
+	design.addEventListener("change", () => applyDesign(design.value));
+	document.addEventListener("lookchange", () => { theme.value = currentTheme(); design.value = currentDesign(); });
+	const float = el("button", "", "Open as a window");
+	float.type = "button";
+	float.addEventListener("click", openLookWindow);
+	const passField = el("div", "setting setting-block");
+	passField.append(passRow, envNote, hint);
+	const actions = el("div", "setting-actions");
+	actions.append(reconnect);
+	grid.appendChild(named("settings_game", section("Game connection", status, passField, actions)));
+	grid.appendChild(named("settings_look", section("Look",
+		field("Design", design, "Shapes, fonts and gauges, only on this device. The in-game overlay keeps its own look."),
+		field("Colour theme", theme, "Only this device. The on, moving and alarm colours stay the same in every theme."),
+		field("Look window", float, "Stays open over every view, so you can switch and compare"),
+	)));
+
+	// 2. AFK timer
+	grid.appendChild(section("AFK timer",
+		field("Warn after (seconds)", number("afk_warning_seconds", 0, 900), "Idle time before the countdown shows. Only your keyboard and mouse count."),
+		field("Show in web app", toggle("afk_show_in_web")),
+	));
+
+	const areas = el("button", "", "Set areas");
+	areas.type = "button";
+	areas.id = "settings_scan_areas";
+	areas.addEventListener("click", openScanAreas);
+	grid.appendChild(section("Screen reading (experimental)",
+		field("Read scans and rocks", toggle("screen_reading"), "In mining and scanning mode, Starboard looks at the game's picture for what the telemetry doesn't send: the number of a scan and the rock's scan results. The picture isn't saved or sent. Shown by the tiles “Scan signature” and “Rock” and the overlay panel “Scan signature”."),
+		field("Read the VTOL symbol", toggle("screen_reading_vtol"), "For ships whose telemetry leaves VTOL out. Switch VTOL on once in a ship; from then on Starboard knows that ship has it."),
+		field("Search areas", areas, "If something isn't found by itself, drag a frame where Starboard should look"),
+	));
+
+	// The in-game overlay's settings live in the Overlay tab (spec 2026-12-21-overlay-setup-tab-design.md, part 5).
+
+	const lanState = el("p", "setting-status", "");
+	lanState.id = "settings_lan_state";
+	const lanLink = el("div", "setting-inline");
+	lanLink.id = "settings_lan_link";
+	const lanBox = el("div", "setting setting-block");
+	const lanWall = el("div", "setting-inline");
+	lanWall.id = "settings_lan_firewall";
+	lanWall.hidden = true;
+	lanBox.append(lanState, lanLink, lanWall);
+	grid.appendChild(named("settings_lan", section("Tablet and phone",
+		field("Access from tablet/phone", toggle("lan_enabled"), "Takes effect after the server restarts"),
+		lanBox,
+		field("Phone layout below (px)", number("phone_max_width", 360, 1200), "Screens narrower than this use the phone arrangement"),
+	)));
+
+	view.appendChild(grid);
+	initSetup(grid);
+}
+
+function fillLanLink() {
+	const box = $("settings_lan_link");
+	box.textContent = "";
+	if (!settings.lan_active || !settings.lan_url) return;
+	const url = el("input");
+	url.readOnly = true;
+	url.value = settings.lan_url;
+	url.setAttribute("aria-label", "Link for other devices");
+	const copy = el("button", "ghost", "Copy");
+	copy.type = "button";
+	copy.addEventListener("click", async () => {
+		try {
+			await navigator.clipboard.writeText(settings.lan_url);
+			copy.textContent = "Copied";
+			setTimeout(() => { copy.textContent = "Copy"; }, 1500);
+		} catch (error) {
+			url.select();  // no clipboard access (plain http on another device): select it for copying by hand
+		}
+	});
+	const renew = el("button", "ghost danger", "New link");
+	renew.type = "button";
+	renew.addEventListener("click", async () => {
+		if (!confirm("Make a new link? Devices using the old link stop working.")) return;
+		try {
+			const { token } = await api("/api/settings/new-token", { method: "POST" });
+			// This page's address still carries the old token: reload with the new one.
+			const url = new URL(location.href);
+			url.searchParams.set("token", token);
+			location.replace(url.toString());
+		} catch (error) {
+			toast(error.message);
+		}
+	});
+	box.append(url, copy, renew);
+}
+
+/** Show the current settings in every control: this view and the Overlay tab's Look card. */
+export function fill() {
+	for (const input of document.querySelectorAll("#view_settings [data-key], #view_overlay [data-key]")) {
+		const value = settings[input.dataset.key];
+		if (input.type === "checkbox") input.checked = Boolean(value);
+		else if (document.activeElement !== input) input.value = value == null ? "" : String(value);
+	}
+	for (const shown of document.querySelectorAll("#view_settings [data-value-for], #view_overlay [data-value-for]")) {
+		const value = settings[shown.dataset.valueFor];
+		shown.textContent = value == null ? "" : formatValue(shown.dataset.format, Number(value));
+	}
+	document.dispatchEvent(new CustomEvent("settingsfilled"));
+	if (!$("settings_passphrase")) return;
+	const fromEnv = Boolean(settings.passphrase_from_env);
+	$("settings_passphrase").disabled = fromEnv;
+	$("settings_passphrase_show").disabled = fromEnv;
+	$("settings_env_note").hidden = !fromEnv;
+	if (!fromEnv && !$("settings_passphrase").value) {
+		$("settings_passphrase").placeholder = settings.passphrase_set ? "Passphrase saved (Show to see it)" : "Telemetry passphrase";
+	}
+	let lan = settings.lan_active ? "On now" : "Off now";
+	if (settings.lan_env) lan += " · turned on by SC_LAN_ENABLED";
+	$("settings_lan_state").textContent = lan;
+	fillLanLink();
+	fillFirewall();
+	fillConnection();
+}
+
+function fillConnection() {
+	const status = $("settings_connection");
+	if (status) status.textContent = connectionText();
+}
+
+export function initSettings() {
+	build();
+	onConnection(up => { socketUp = up; fillConnection(); });
+	let lastText = "";
+	onTelemetry(data => {
+		lastData = data;
+		const text = connectionText();
+		if (text !== lastText) {
+			lastText = text;
+			fillConnection();
+		}
+	});
+	return async () => {
+		try {
+			Object.assign(settings, await api("/api/settings"));
+		} catch (error) {
+			toast(error.message);
+		}
+		fill();
+		refreshSetup();
+	};
+}

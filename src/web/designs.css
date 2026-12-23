@@ -1,0 +1,106 @@
+/* The designs (look.js): whole looks for the app and the tablet, on top of theme.css (tokens, colours) and app.css.
+   Glass is the default and lives in those two files. A design sets shapes, fonts, backgrounds and how bars, lamps and
+   buttons look; the dials are drawn in gauges.js. Accent and state colours always come from the colour theme. */
+
+/* ---- Clean: no frames, the numbers are the design ------------------------ */
+html[data-design="clean"] {
+	--bg: #12161c; --surface-1: #1b212a; --surface-2: #20272f; --surface-3: #2b323c;
+	--line: rgba(200, 220, 240, 0.09); --line-control: rgba(200, 220, 240, 0.2);
+	--glow-a: transparent; --glow-b: transparent;
+	--glass: linear-gradient(#1b212a, #1b212a); --glass-solid: #1b212a; --glass-edge: transparent; --glass-hi: transparent;
+	--radius-sm: 4px; --radius-md: 4px; --radius-lg: 6px;
+	--font-mono: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}
+[data-design="clean"] .widget.info:not(.editing) { background: transparent; border-color: transparent; }
+[data-design="clean"] :is(.t-big, .t-value, .t-hp-value, .t-wpn-count, .g-num, .g-pair b, .g-cell b) { font-weight: 400; }
+[data-design="clean"] :is(.g-num, .t-big:not(.sm)) { font-weight: 300; letter-spacing: -0.03em; }
+[data-design="clean"] .g-num { font-size: 46px; line-height: 1; }
+[data-design="clean"] .g-box.wide .g-num { font-size: 40px; }
+[data-design="clean"] .g-num small { letter-spacing: 0; font-size: 0.36em; }
+[data-design="clean"] .g-word { font-size: 24px; font-weight: 300; }
+[data-design="clean"] .g-cell { text-align: left; }
+[data-design="clean"] .g-heart svg { background: none; }
+[data-design="clean"] .g-pulse { stroke-width: 3.4; }
+[data-design="clean"] :is(.meter, .g-level .meter, .t-hp .meter, .t-fuelrow .meter, .t-bar .meter, .t-fuel .meter) { height: 3px; border-radius: 0; }
+[data-design="clean"] .meter > span { border-radius: 0; }
+[data-design="clean"] .t-light { border-width: 3px 0 0; border-radius: 0; background: none; color: var(--ink-subtle); font-weight: 400; text-align: left; padding-inline: 0; box-shadow: none; }
+[data-design="clean"] .t-light:is(.nominal, .minor, .major) { color: var(--ink); }
+[data-design="clean"] .t-light.nominal { border-color: var(--good); }
+[data-design="clean"] .t-light.major { color: var(--bad); font-weight: 700; }
+/* Buttons: plain faces; on and moving fill the whole face. */
+[data-design="clean"] .widget:is(.state-on, .state-moving) .game-icon { background: var(--s); border-color: transparent; box-shadow: none; --c: #0d1116; }
+[data-design="clean"] .widget:is(.state-on, .state-moving) .game-icon .sc-ic { filter: none; }
+[data-design="clean"] .home-hero::before, [data-design="clean"] .home-hero::after { display: none; }
+
+/* ---- Terminal: characters and lines on black, everything in the accent --- */
+html[data-design="terminal"] {
+	--bg: #000; --surface-1: #000; --surface-2: #050607; --surface-3: color-mix(in srgb, var(--accent) 20%, #000);
+	--ink: color-mix(in srgb, var(--accent) 78%, #fff); --ink-muted: color-mix(in srgb, var(--accent) 72%, #000); --ink-subtle: color-mix(in srgb, var(--accent) 56%, #000);
+	--line: color-mix(in srgb, var(--accent) 34%, #000); --line-control: color-mix(in srgb, var(--accent) 52%, #000);
+	--glow-a: transparent; --glow-b: transparent;
+	--glass: linear-gradient(#000, #000); --glass-solid: #000; --glass-edge: color-mix(in srgb, var(--accent) 42%, #000); --glass-hi: transparent;
+	--radius-sm: 0px; --radius-md: 0px; --radius-lg: 0px;
+	--font-sans: "Cascadia Mono", Consolas, ui-monospace, "Roboto Mono", monospace; --font-num: var(--font-sans); --font-mono: var(--font-sans);
+}
+[data-design="terminal"] :is(button, input, select, .widget, .card, .bar, .home-hero, .home-card, .home-card .nav-icon, .segmented, .popup, .look-window, .tour-card, .tour-light, .sidebar, .views button, .chip, .pill, .toggle, .toast, .afk-strip, .dock-hint, .copy-menu, .popover, .library, .test-bar, .t-light, .t-size, .t-cchip, .t-as, .t-pips i, .t-wpips i, .t-dot, .taps i, .light, .process-state, .setup-mark, .meter, .meter > span):not(.gauge) { border-radius: 0 !important; }
+[data-design="terminal"] :is(.light, .process-state)::before { border-radius: 0; }
+[data-design="terminal"] input.switch::after { border-radius: 0; }
+[data-design="terminal"] :is(.t-big, .t-value, .t-hp-value, .t-wpn-count, .g-num, .g-word, .g-pair b, .g-cell b) { font-weight: 400; }
+[data-design="terminal"] .widget button { font-size: 11px; line-height: 15px; padding: 0 2px; }
+[data-design="terminal"] .g-num { font-size: 32px; }
+[data-design="terminal"] .g-word { font-size: 18px; }
+[data-design="terminal"] .g-pair { font-size: 12px; }
+/* Bars are blocks, like a row of characters. */
+[data-design="terminal"] :is(.meter, .g-level .meter, .t-hp .meter, .t-fuelrow .meter, .t-bar .meter, .t-fuel .meter) { height: 10px; -webkit-mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px); mask: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 8px); }
+[data-design="terminal"] .g-heart svg { background: none; }
+[data-design="terminal"] .t-light { background: none; font-weight: 400; box-shadow: none; }
+[data-design="terminal"] .t-light.minor { color: var(--warn); }
+[data-design="terminal"] .t-light.major { color: #000; }
+[data-design="terminal"] button[aria-pressed="true"]:not(.primary) { box-shadow: none; }
+html[data-design="terminal"] body :is(.segmented, .views) button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+[data-design="terminal"] .views button[aria-pressed="true"] .nav-icon { color: inherit; }
+[data-design="terminal"] .page-tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+[data-design="terminal"] button.primary { box-shadow: none; }
+[data-design="terminal"] .widget:is(.state-on, .state-moving) .game-icon { background: color-mix(in srgb, var(--s) 18%, #000); border-color: var(--s); box-shadow: none; }
+[data-design="terminal"] .widget:is(.state-on, .state-moving) .game-icon .sc-ic { filter: none; }
+[data-design="terminal"] :is(.home-hero, .home-card) { background: #000; box-shadow: none; }
+[data-design="terminal"] :is(.home-hero::before, .home-hero::after) { display: none; }
+
+/* ---- Hologram: light drawn in the air ------------------------------------ */
+html[data-design="holo"] {
+	--bg: #03070c; --surface-1: #060d14; --surface-2: #08121b; --surface-3: color-mix(in srgb, var(--accent) 22%, #08121b);
+	--ink: color-mix(in srgb, var(--accent) 45%, #fff); --ink-muted: color-mix(in srgb, var(--accent) 70%, #8fa1ad); --ink-subtle: color-mix(in srgb, var(--accent) 50%, #41525e);
+	--line: color-mix(in srgb, var(--accent) 24%, transparent); --line-control: color-mix(in srgb, var(--accent) 42%, transparent);
+	--glass: linear-gradient(0deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 60%); --glass-solid: transparent;
+	--glass-edge: color-mix(in srgb, var(--accent) 26%, transparent); --glass-hi: transparent;
+	--radius-sm: 0px; --radius-md: 0px; --radius-lg: 0px;
+	--font-sans: Bahnschrift, "Segoe UI", system-ui, sans-serif; --font-num: Orbitron, Bahnschrift, system-ui, sans-serif; --font-mono: var(--font-num);
+}
+html[data-design="holo"] body { background: radial-gradient(70% 60% at 50% 108%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 70%), var(--bg); background-attachment: fixed; }
+/* Fine scan lines over the panel, under the menu. Buttons and Info only: Home and Settings show the Fankit badge and
+   logos, which must stay as they are. */
+[data-design="holo"] .shell:has(#view_buttons:not([hidden]))::after { content: ""; position: fixed; inset: 0; z-index: 2; pointer-events: none; background: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.26) 0 1px, transparent 1px 3px); }
+[data-design="holo"] :is(.popover, .library, .copy-menu, .popup, .sidebar, .toast, .look-window, .tour-card) { background: #071019; }
+[data-design="holo"] :is(button, .segmented, .views button, .chip, .toggle, .pill, .home-hero, .home-card, .home-card .nav-icon, .meter, .meter > span, .t-light, .t-size, .t-cchip, .t-as) { border-radius: 0 !important; }
+/* The panel leans back a little, except where it is edited or held in the hand. */
+html[data-design="holo"]:not(.phone) .canvas-wrap:not(:has(.editing)) { transform: perspective(1500px) rotateX(4deg); transform-origin: 50% 100%; }
+html[data-design="holo"] .editing .canvas-wrap { transform: none !important; }
+/* Tiles: four light corners instead of a frame. */
+[data-design="holo"] .widget.info:not(.editing) { border-color: transparent; background: linear-gradient(0deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 60%); --l: linear-gradient(var(--accent), var(--accent)); }
+[data-design="holo"] .widget.info:not(.editing)::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.75; background: var(--l) 0 0 / 14px 1px, var(--l) 0 0 / 1px 14px, var(--l) 100% 0 / 14px 1px, var(--l) 100% 0 / 1px 14px, var(--l) 0 100% / 14px 1px, var(--l) 0 100% / 1px 14px, var(--l) 100% 100% / 14px 1px, var(--l) 100% 100% / 1px 14px; background-repeat: no-repeat; }
+[data-design="holo"] :is(.t-big:not(.sm), .t-value, .g-num, .g-pair b, .g-cell b, .g-svg text) { font-weight: 500; text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent); }
+[data-design="holo"] .g-num { font-size: 27px; }
+[data-design="holo"] .g-pair b { font-size: 0.88em; }
+[data-design="holo"] .g-cell b { font-size: 14px; }
+[data-design="holo"] .t-value { font-size: 13px; }
+[data-design="holo"] .t-value.sm { font-size: 11px; }
+[data-design="holo"] :is(.meter, .g-level .meter, .t-hp .meter, .t-fuelrow .meter, .t-bar .meter, .t-fuel .meter) { height: 9px; transform: skewX(-30deg); -webkit-mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); }
+[data-design="holo"] .g-heart svg { filter: drop-shadow(0 0 4px var(--hr)); }
+[data-design="holo"] .g-pulse { stroke-width: 1.5; }
+[data-design="holo"] .t-light { background: none; transform: skewX(-12deg); font-weight: 500; }
+[data-design="holo"] .t-light:is(.nominal, .minor, .major) { color: var(--l); border-color: var(--l); box-shadow: 0 0 12px color-mix(in srgb, var(--l) 40%, transparent), inset 0 0 12px color-mix(in srgb, var(--l) 30%, transparent); }
+[data-design="holo"] .t-light.nominal { --l: var(--good); } [data-design="holo"] .t-light.minor { --l: var(--warn); } [data-design="holo"] .t-light.major { --l: var(--bad); }
+[data-design="holo"] .widget .game-icon { clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px)); }
+[data-design="holo"] .widget .game-icon .sc-ic { filter: drop-shadow(0 0 5px var(--c)); }
+[data-design="holo"] .taps { right: 20px; }
+@media (prefers-reduced-motion: reduce) { html[data-design="holo"] .canvas-wrap { transform: none !important; } }

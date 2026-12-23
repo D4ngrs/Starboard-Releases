@@ -1,0 +1,165 @@
+/* The in-game overlay: game-style visor panels (spec 2026-12-20-overlay-rework-design.md, "Look"). Matched side by
+   side against the game's own health panel; the numbers below are that match. Everything else is see-through. */
+html, body { margin: 0; background: transparent; overflow: hidden; width: 100vw; height: 100vh; }
+#panels { position: absolute; inset: 0; }
+
+.ov-panel { position: absolute; width: 103px; height: 142px; transform-origin: 50% 50%; --tint: .12; --normal: #a5baf2; --c: var(--normal); opacity: var(--opacity, 1); }
+/* The game's panel shape in a faint light-blue tint, a soft edge; the lit base under it, sharp. Vertical scanlines are
+   blended into the tint like an "overlay" layer (user, 2026-12-21): a white and a black band at 50 % blended with the
+   tint colour 141,204,255 by the overlay formula give 198,230,255 and 84,178,255, at the tint's own transparency. A
+   real mix-blend-mode layer can't do it here: over the mostly see-through panel it would draw as plain lines. */
+.ov-panel::before { content: ""; position: absolute; inset: 0; filter: blur(.4px);
+	background: repeating-linear-gradient(90deg,
+		rgba(198, 230, 255, var(--tint)) 0, rgba(141, 204, 255, var(--tint)) .75px, rgba(84, 178, 255, var(--tint)) 1.5px,
+		rgba(141, 204, 255, var(--tint)) 2.25px, rgba(198, 230, 255, var(--tint)) 3px);
+	-webkit-mask: var(--fill) center / 100% 100% no-repeat; mask: var(--fill) center / 100% 100% no-repeat; }
+.ov-panel::after { content: ""; position: absolute; inset: 0 -5% -6%; background: var(--base) bottom / 100% auto no-repeat;
+	filter: brightness(1.3) hue-rotate(14deg) saturate(1.3) drop-shadow(0 0 2px rgba(110, 170, 255, .45)); }
+
+.ov-panel.level-good { --c: var(--normal); }
+/* "Panel behind it" off (overlay-tiles.js): only the content. */
+.ov-panel[data-bare]::before, .ov-panel[data-bare]::after { display: none; }
+.ov-panel.level-warn { --c: #f3c25b; }
+.ov-panel.level-bad { --c: #ff6b5e; }
+.ov-panel.level-off, .ov-panel.empty { --c: #8a99a8; }
+/* Panels that come and go (AFK, Quantum, Landing, Zone) fade in and out. */
+.ov-panel { transition: opacity .35s ease-out, visibility 0s; }
+.ov-panel.hidden { opacity: 0; visibility: hidden; animation: none; transition: opacity .6s ease-in, visibility 0s .6s; }
+.ov-panel.leaving { pointer-events: none; }
+.editing .ov-panel.leaving { display: none; }
+.editing .ov-panel.hidden { visibility: visible; opacity: .55; }
+
+.ov-body { position: absolute; left: 0; top: 0; width: 103px; height: 142px; }
+.ov-ring { position: absolute; left: 14px; top: 12.5px; width: 75px; height: 75px; overflow: visible; filter: drop-shadow(0 0 3px rgba(165, 186, 242, .7)); }
+.ov-ring .track { fill: none; stroke: rgba(150, 170, 190, .35); stroke-width: 11; }
+.ov-ring .fill { fill: none; stroke: var(--c); stroke-width: 11; }
+.ov-ring .start { stroke: #dfe6ff; stroke-width: 6; }
+.ov-ring .end { stroke: var(--c); stroke-width: 6; }
+.ov-ring .face { fill: none; }
+.ov-panel.no-ring .ov-ring .fill, .ov-panel.no-ring .ov-ring .end, .ov-panel.no-ring .ov-ring .start { display: none; }
+
+.ov-icon { position: absolute; left: 33.5px; top: 32px; width: 36px; height: 36px; background: var(--c);
+	filter: blur(.5px) drop-shadow(0 0 3px rgba(165, 186, 242, .9));
+	-webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
+.ov-panel.hide-ring .ov-ring { display: none; }
+.ov-panel.no-icon .ov-icon { display: none; }
+.ov-noship { position: absolute; left: 31px; top: 30px; width: 41px; height: 41px; display: none; }
+.ov-panel.no-ship .ov-noship { display: block; }
+
+/* The value in the game's HUD font, drawn from its outlines (overlay-panel.js drawText); text in a fallback font when
+   the font was never extracted. */
+.ov-value { position: absolute; left: 0; right: 0; top: 95px; filter: blur(.3px); text-align: center; color: #eef4fb;
+	font: 500 22px "Bahnschrift", "Segoe UI", sans-serif; }
+.ov-value svg { display: block; margin: 0 auto; overflow: visible; filter: drop-shadow(0 0 .6px rgba(0, 0, 0, .6)) drop-shadow(0 0 2.5px rgba(165, 186, 242, .55)); }
+.ov-value path { fill: #eef4fb; fill-rule: evenodd; stroke: #eef4fb; stroke-width: .7px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.ov-panel.level-bad .ov-value path, .ov-panel.level-warn .ov-value path { fill: var(--c); stroke: var(--c); }
+.ov-panel.alert { animation: ov-alert 1s steps(2, jump-none) infinite; }
+@keyframes ov-alert { 50% { opacity: calc(var(--opacity, 1) * .45); } }
+
+/* Edit mode (F10): outlines, a remove button per panel, the bar at the top. */
+.editing .ov-panel { outline: 1px dashed rgba(165, 186, 242, .8); outline-offset: 2px; cursor: move; }
+/* The × and the resize corner: --k undoes the panel's and the preview's zoom, so both keep their size on the screen
+   (overlay.js place()). Each has an unseen margin that can be clicked too; the drawn part is ::before. */
+.ov-remove, .ov-size { display: none; z-index: 1; position: absolute; width: calc(34px * var(--k, 1)); height: calc(34px * var(--k, 1)); right: calc(-17px * var(--k, 1));
+	padding: 0; border: 0; background: none; touch-action: none; }
+.editing :is(.ov-remove, .ov-size) { display: block; }
+.ov-remove { top: calc(-17px * var(--k, 1)); cursor: pointer; }
+.ov-remove::before { content: ""; position: absolute; inset: calc(5px * var(--k, 1)); box-shadow: 0 0 0 calc(1px * var(--k, 1)) rgba(165, 186, 242, .55);
+	background: linear-gradient(#eef4fb, #eef4fb) center / 50% calc(2px * var(--k, 1)) no-repeat, linear-gradient(#eef4fb, #eef4fb) center / calc(2px * var(--k, 1)) 50% no-repeat, #16202e; transform: rotate(45deg); border-radius: 50%; }
+.ov-remove:hover::before, .ov-remove:focus-visible::before { background-color: #c93a32; box-shadow: 0 0 0 calc(1px * var(--k, 1)) #ff8a80; }
+.ov-size { bottom: calc(-17px * var(--k, 1)); cursor: nwse-resize; }
+.ov-size::before { content: ""; position: absolute; right: calc(12px * var(--k, 1)); bottom: calc(12px * var(--k, 1)); width: calc(11px * var(--k, 1)); height: calc(11px * var(--k, 1));
+	border: solid #a5baf2; border-width: 0 calc(3px * var(--k, 1)) calc(3px * var(--k, 1)) 0; }
+.ov-size:hover::before { border-color: #eef4fb; }
+.ov-size[data-size]::after { content: attr(data-size); position: absolute; right: calc(34px * var(--k, 1)); bottom: calc(8px * var(--k, 1)); padding: .2em .5em; border-radius: .3em; background: rgba(8, 14, 22, .9); color: #eef4fb; font: calc(13px * var(--k, 1)) "Segoe UI", sans-serif; }
+#edit_bar { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 8px 12px;
+	z-index: 6; background: rgba(14, 22, 34, .92); border: 1px solid rgba(165, 186, 242, .5); border-radius: 6px; color: #eef4fb; font: 14px "Bahnschrift", "Segoe UI", sans-serif; }
+#edit_bar[hidden] { display: none; }
+#edit_bar button { white-space: nowrap; background: rgba(20, 30, 45, .8); color: #eef4fb; border: 1px solid rgba(165, 186, 242, .6); border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer; }
+#edit_page { font-weight: 600; letter-spacing: .5px; }
+.ov-hint { color: #8a99a8; font-size: 12px; }
+.ov-menu-wrap { position: relative; }
+.ov-menu { position: absolute; top: 100%; left: 0; margin-top: 4px; padding: 6px; display: grid; gap: 4px; min-width: 160px;
+	background: rgba(20, 30, 45, .92); border: 1px solid rgba(165, 186, 242, .5); border-radius: 4px; }
+.ov-menu[hidden] { display: none; }
+.ov-menu > button { text-align: left; }
+#edit_bar button:disabled { opacity: .45; cursor: default; }
+.ov-menu label { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+#toasts { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); display: grid; gap: 6px; }
+.toast { background: rgba(20, 30, 45, .9); color: #eef4fb; padding: 6px 12px; border-radius: 4px; font: 13px "Segoe UI", sans-serif; }
+
+/* Touch (the Overlay tab on a tablet or phone): drags never scroll. */
+.ov-panel { touch-action: none; -webkit-user-select: none; user-select: none; }  /* a drag never marks text, the × included */
+
+/* The snap grid while editing (spec 2026-12-21 part 8): columns straight, rows along the slant. */
+#grid { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#grid[hidden] { display: none; }
+#grid path { fill: none; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+#grid path.fine { stroke: rgba(165, 186, 242, .07); }
+#grid path.major { stroke: rgba(165, 186, 242, .3); }
+#grid path.center { stroke: rgba(165, 186, 242, .7); stroke-dasharray: 6 6; }
+
+/* A word in the HUD font inside the ring, where other tiles show their icon (the AFK tile, 2026-12-21). */
+.ov-label { position: absolute; left: 14px; width: 75px; top: 50px; transform: translateY(-50%); filter: blur(.3px); text-align: center;
+	color: var(--c); font: 600 18px "Bahnschrift", "Segoe UI", sans-serif; }
+.ov-label:empty { display: none; }
+.ov-label svg { display: block; margin: 0 auto; overflow: visible; filter: drop-shadow(0 0 2px rgba(165, 186, 242, .45)); }
+.ov-label path { fill: var(--c); fill-rule: evenodd; stroke: var(--c); stroke-width: .5px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+
+/* Wide panels (spec 2026-12-21-wide-overlay-panels): the small panel stretched sideways. The body is the fill's rounded
+   rectangle (corner 4 of 72.8 = 5.6 px at 103 wide) without a stretched mask; the lit base is a 3-slice of the same
+   picture: its curved ends (24 of 256 source px) keep their size, only the middle stretches. */
+/* Any panel whose corner was dragged is drawn like this too. Its size and its content's: overlay-panel.js shapePanel(). */
+.ov-panel:is(.wide, [data-shaped])::before { -webkit-mask: none; mask: none; border-radius: 5.6px; }
+.ov-panel:is(.wide, [data-shaped])::after { inset: auto -5px -8.5px; height: 22.5px; background: none; border-style: solid; border-width: 0 10.5px;
+	border-image: var(--base) 333 24 0 24 fill / 0 10.5px 0 10.5px stretch; }
+.wide .ov-body { display: flex; flex-direction: column; justify-content: center; gap: var(--gap, 15px); }
+.ov-row { position: relative; flex: none; margin: 0 16px; } .ov-row[hidden] { display: none; }
+.ov-w-title, .ov-w-main, .ov-w-side, .ov-w-line { filter: blur(.3px); color: #eef4fb; fill: #eef4fb; font: 22px/1 "Bahnschrift", "Segoe UI", sans-serif; white-space: nowrap; }
+:is(.ov-w-title, .ov-w-main, .ov-w-side, .ov-w-line) svg { display: block; } .wide .ov-body svg { overflow: visible; }  /* g, q and commas reach below the line */
+[data-row="title"] { height: 18px; }
+[data-row="main"] { height: 22px; display: flex; justify-content: space-between; align-items: center; } .ov-w-main { font-size: 26.6px; color: var(--c); fill: var(--c); }
+[data-row="lines"] { display: grid; gap: 5px; } .ov-w-line { height: 15px; font-size: 18px; opacity: .9; }
+.ov-w-side[data-tone] { color: #eef4fb; fill: #eef4fb; } .ov-w-side[data-tone="bad"] { color: var(--c); fill: var(--c); }
+.ov-w-bar { height: 5px; background: rgba(150, 170, 190, .35); }
+.ov-w-bar span { display: block; height: 100%; transition: width .15s linear; background: var(--c); box-shadow: 0 0 4px var(--c); }
+.ov-panel.wide .ov-noship { left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); }
+.centered .ov-row { text-align: center; } .centered [data-row="main"] { justify-content: center; } .centered :is(.ov-w-title, .ov-w-line) svg { margin: 0 auto; }
+
+/* Flight: the compass strip slides under a fixed marker; below it the values with their units. */
+[data-row="compass"] { height: 42px; }
+.ov-f-compass { position: absolute; inset: 0 0 auto; height: 32px; overflow: hidden; -webkit-mask: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); mask: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); }
+.ov-f-strip { position: absolute; left: 50%; top: 0; height: 100%; transition: transform .12s linear; } .ov-f-strip.jump { transition: none; }
+.ov-f-mark { position: absolute; bottom: 0; width: 1.5px; height: 6px; margin-left: -.75px; background: rgba(190, 206, 224, .6); } .ov-f-mark.major { height: 11px; background: #dfe8f2; }
+.ov-f-name { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); }
+.ov-f-name, .ov-f-unit { color: #eef4fb; fill: #eef4fb; font: 13px "Bahnschrift", "Segoe UI", sans-serif; white-space: nowrap; }
+.ov-f-marker { position: absolute; left: 50%; top: 34px; width: 12px; height: 8px; margin-left: -6px; fill: var(--c); }
+.ov-f-cells { margin: 0 12px; display: grid; grid-template-columns: repeat(var(--cells, 4), 1fr); text-align: center; filter: blur(.3px); }
+.ov-f-row { display: flex; align-items: center; justify-content: center; gap: 5px; height: 24px; } .ov-f-value { color: var(--c); fill: var(--c); font: 26.6px/24px "Bahnschrift", "Segoe UI", sans-serif; }
+.ov-f-unit { height: 10px; margin-top: 8px; opacity: .8; } .ov-f-value svg, .ov-f-unit svg, .ov-f-name svg { display: inline-block; vertical-align: top; }
+.ov-f-dir { width: 12px; height: 10px; fill: var(--c); display: none; } [data-dir="up"] .ov-f-dir, [data-dir="down"] .ov-f-dir { display: block; } [data-dir="down"] .ov-f-dir { transform: rotate(180deg); }
+.ov-f-cell.blank, .ov-panel.flight.empty .ov-f-cells, .no-heading .ov-f-compass, .no-heading .ov-f-marker { visibility: hidden; }
+.no-text .ov-f-unit { display: none; }
+.ov-panel.values .ov-f-cells { margin: 0; grid-template-columns: repeat(var(--cells), auto); justify-content: space-evenly; }
+
+/* A tone colours the title and what matters; the other values keep the normal colour. A warning's title blinks. */
+[data-tone="good"] { --c: #8fe0a8 !important; } [data-tone="warn"] { --c: #f3c25b !important; } [data-tone="bad"] { --c: #ff6b5e !important; }
+.ov-f-cell[data-tone=""] { --c: var(--normal); } .ov-f-cell[data-dir="up"] { --c: #8fe0a8; } .ov-f-cell[data-dir="down"] { --c: #f3c25b; }
+.empty .ov-f-cell[data-tone=""] { --c: #8a99a8; }
+.ov-panel.wide:not([data-tone=""], .quantum, .zone) .ov-w-title, .ov-panel.landing .ov-w-title { color: var(--c); fill: var(--c); }
+.ov-panel.warns .ov-w-title { animation: ov-warn .5s steps(2, jump-none) infinite; }
+.ov-panel.warnings.warns .ov-w-main { animation: ov-warn .5s steps(2, jump-none) infinite; }
+@keyframes ov-warn { 50% { opacity: .45; } }
+
+/* A tile's settings in the game (F10, click a panel): overlay-options.js builds it, the Overlay tab has app.css's look. */
+.editing .ov-panel[data-selected] { outline: 2px solid #eef4fb; }
+.popover { position: absolute; z-index: 5; box-sizing: border-box; width: 380px; max-width: 94vw; max-height: 80vh; overflow-y: auto; display: flex; flex-direction: column; gap: 9px; padding: 12px;
+	zoom: var(--ui, 1); background: rgba(14, 22, 34, .96); border: 1px solid rgba(165, 186, 242, .5); border-radius: 6px; color: #eef4fb; font: 13px "Segoe UI", sans-serif; scrollbar-width: thin; scrollbar-color: #5b6f8c transparent; }
+.popover button { background: rgba(165, 186, 242, .08); color: #c4d0de; border: 1px solid rgba(165, 186, 242, .3); border-radius: 4px; padding: 4px 9px; font: inherit; cursor: pointer; }
+.popover button:hover { color: #fff; border-color: #a5baf2; } .popover button[aria-pressed="true"] { background: rgba(165, 186, 242, .32); color: #fff; border-color: #a5baf2; }
+.popover input[type="range"] { flex: 1; min-width: 0; accent-color: #a5baf2; }
+.popover .segmented { display: flex; flex-wrap: wrap; gap: 4px; }
+.pop-head { display: flex; align-items: center; gap: 8px; } .pop-names { flex: 1; font-size: 15px; font-weight: 600; }
+.pop-row { display: flex; align-items: center; gap: 8px; } .pop-label { width: 108px; flex: none; color: #9fb0c4; } .pop-toggles { display: flex; flex-wrap: wrap; gap: 5px; } .setting-value { min-width: 74px; text-align: right; }
+#edit_add_menu { grid-template-columns: repeat(4, max-content); gap: 4px 14px; align-items: start; } .ov-menu-group { display: grid; gap: 4px; } .ov-menu-group > b { color: #a5baf2; font-weight: 600; margin-top: 2px; }
+.ov-menu-group button { text-align: left; }

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<title>Starboard</title>
+	<link rel="stylesheet" href="/web/theme.css{{TOKEN_QUERY}}">
+	<link rel="stylesheet" href="/web/app.css{{TOKEN_QUERY}}">
+	<link rel="stylesheet" href="/web/designs.css{{TOKEN_QUERY}}">
+	<link rel="icon" href="/web/starboard-icon.png{{TOKEN_QUERY}}">
+	<script type="module" src="/web/app.js{{TOKEN_QUERY}}"></script>
+</head>
+<body>
+<header class="topbar">
+	<button type="button" class="nav-open" id="nav_open" aria-label="Open the menu" aria-expanded="false" aria-controls="sidebar" title="Menu"><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span></button>
+	<span class="view-steps" role="group" aria-label="Switch views">
+		<button type="button" id="view_prev" aria-label="Previous view" title="Previous view"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button>
+		<button type="button" id="view_next" aria-label="Next view" title="Next view"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button>
+	</span>
+	<span class="brand" id="brand_home" title="Home"><img class="brand-icon" src="/web/starboard-icon.png{{TOKEN_QUERY}}" alt="">Starboard</span>
+	<span class="view-name" id="view_name"></span>
+	<div class="afk-strip" id="afk_strip" role="status" hidden></div>
+	<span class="dock-hint" id="dock_hint" role="status" hidden>Use ☰ to switch pages</span>
+	<span class="spacer"></span>
+	<span class="status-chip" id="status_chip" hidden></span>
+	<button type="button" class="demo-button" id="demo_button" title="Show every view with a made-up flight" hidden>Demo</button>
+	<span class="lights" role="status">
+		<span class="light" id="light_game" data-state="idle"><span class="light-text" id="light_game_text">Game</span></span>
+		<span class="light" id="light_overlay" data-state="idle"><span class="light-text" id="light_overlay_text">Overlay</span></span>
+	</span>
+</header>
+
+<div class="shell">
+<canvas class="home-bg" id="home_bg" aria-hidden="true"></canvas>
+<nav class="sidebar" id="sidebar" aria-label="View">
+	<div class="views" id="view_switch">
+		<button type="button" data-view="home"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6.5 8 6.5"/><path d="M6.5 9.5V19h11V9.5"/></svg><span>Home</span></button>
+		<button type="button" data-view="buttons"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg><span>Buttons</span></button>
+		<button type="button" data-view="info"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 16a7.5 7.5 0 1 1 15 0"/><path d="M12 16l3.5-4.5"/><circle cx="12" cy="16" r="1.2"/></svg><span>Info</span></button>
+		<button type="button" data-view="overlay"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4"/><path d="M4 16l8 4 8-4"/></svg><span>Overlay</span></button>
+		<button type="button" data-view="settings"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg><span>Settings</span></button>
+	</div>
+</nav>
+
+<main>
+	<section class="view" id="view_home" hidden>
+		<div class="home-hero">
+			<img class="hero-icon" src="/web/starboard-hero.png{{TOKEN_QUERY}}" alt="">
+			<div class="hero-text">
+				<h1 class="hero-title" aria-label="Starboard"><span class="t-star"><span class="t-word" data-text="Star"><i>S</i><i>t</i><i>a</i><i>r</i></span></span><span class="t-board"><span class="t-board-glow"><span class="t-word" data-text="Board">Board</span></span></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="board_thin"><feMorphology operator="erode" radius="0.4"/></filter></svg></h1>
+				<p class="hero-tag">Your second screen for Star Citizen<span class="app-version" id="home_version"></span></p>
+				<div class="hero-status">
+					<span class="hero-chip" id="home_game" data-state="idle"></span>
+					<span class="hero-chip" id="home_ship" data-state="idle" hidden></span>
+					<span class="hero-chip" id="home_overlay" data-state="idle"></span>
+				</div>
+			</div>
+			<img class="hero-maker" id="home_maker" alt="" hidden>
+		</div>
+		<button type="button" class="home-setup" id="home_update" hidden>
+			<span class="home-setup-text"><span class="home-setup-name" id="home_update_name"></span><span class="home-setup-steps" id="home_update_note"></span></span>
+			<span class="home-setup-go" aria-hidden="true">›</span>
+		</button>
+		<button type="button" class="home-setup" id="home_setup" hidden>
+			<span class="home-setup-text"><span class="home-setup-name">Finish setup</span><span class="home-setup-steps" id="home_setup_steps"></span></span>
+			<span class="home-setup-go" aria-hidden="true">›</span>
+		</button>
+		<div class="home-cards" id="home_cards"></div>
+		<button type="button" id="home_legal" title="Legal notice"></button>
+	</section>
+
+	<section class="view" id="view_buttons" hidden>
+		<div class="pagebar">
+			<h1 class="page-title" id="page_title"></h1>
+			<div class="segmented page-tabs" id="page_tabs" role="group" aria-label="Button page"></div>
+			<select class="page-select" id="page_select" aria-label="Button page"></select>
+			<button type="button" class="page-follow" id="page_follow" aria-pressed="true" title="Switch pages with where you are (on foot, pilot, crew seat, turret)">Follow game</button>
+			<span class="spacer"></span>
+			<button type="button" class="icon-button" id="edit_start" aria-label="Edit buttons" title="Edit buttons">✎</button>
+			<div class="editbar" id="edit_bar" hidden>
+				<div class="segmented" id="device_switch" role="group" aria-label="Layout for">
+					<button type="button" data-device="tablet">Tablet</button>
+					<button type="button" data-device="phone">Phone</button>
+				</div>
+				<button type="button" class="phone-only" id="edit_add">+ Add</button>
+				<button type="button" class="ghost" id="edit_undo" title="Undo (Ctrl+Z)">↶ Undo</button>
+				<button type="button" class="ghost danger" id="edit_delete_marked" title="Shift-click or Shift-drag a box to mark tiles; Delete key" hidden>Delete marked</button>
+				<span class="copy-wrap" id="edit_copy_wrap" hidden>
+					<button type="button" class="ghost" id="edit_copy" aria-haspopup="true" aria-expanded="false" title="Copy this page's layout to other pages">Copy to…</button>
+					<div class="copy-menu" id="edit_copy_menu" hidden></div>
+				</span>
+				<button type="button" class="ghost danger" id="edit_reset">Reset page</button>
+				<span class="saved" id="edit_saved"></span>
+				<button type="button" class="primary" id="edit_done">Done</button>
+			</div>
+		</div>
+		<div class="canvas-wrap" id="canvas_wrap">
+			<div class="canvas" id="canvas"></div>
+			<div class="width-handle" id="width_handle" hidden title="Drag to change the panel width"></div>
+		</div>
+		<div class="swipe-bar" id="swipe_bar" role="group" aria-label="Pages to swipe through" hidden>
+			<button type="button" class="ghost danger" id="screen_delete" hidden>Delete page</button>
+			<span class="swipe-dots" id="swipe_dots"></span>
+			<button type="button" class="ghost" id="screen_add" hidden>+ Page</button>
+		</div>
+		<div class="library" id="library" hidden>
+			<div class="library-top">
+				<span class="library-title" id="library_title">Add a button</span>
+				<button type="button" class="ghost phone-only" id="library_close">Close</button>
+				<input type="search" id="library_search" placeholder="Search actions: gear, shields, quantum…" aria-label="Search actions">
+				<span class="hint" id="library_hint">Tap to add, or drag onto the panel. Icon and on/off state come with the action.</span>
+			</div>
+			<div class="chips" id="library_groups"></div>
+			<div class="tiles" id="library_tiles"></div>
+		</div>
+	</section>
+
+
+	<section class="view" id="view_overlay" hidden></section>
+
+	<section class="view" id="view_settings" hidden></section>
+</main>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

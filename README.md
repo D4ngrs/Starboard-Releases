@@ -1,6 +1,6 @@
 # Starboard
 
-A free second screen and in-game overlay for Star Citizen on Windows. This page only holds the setup files.
+A free second screen and in-game overlay for Star Citizen on Windows. The setup files are under [Releases](../../releases/latest), and the code is here too: see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 **This is an unofficial Star Citizen app, not affiliated with the Cloud Imperium group of companies.** Starboard is an independent project, neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
 
@@ -17,18 +17,50 @@ A free second screen and in-game overlay for Star Citizen on Windows. This page 
 - Early version: expect rough edges.
 
 ## Your data
-- Game data and settings stay on your PC and on the devices you connect yourself. Nothing is collected, and there are no accounts, ads or tracking.
-- Starboard asks GitHub for new versions when it starts and every six hours. GitHub sees your IP address, as with any website.
+**Starboard doesn't share your data with anyone.** Nothing is collected, and there are no accounts, ads or tracking.
+- Game data, settings and pictures of your screen stay on your PC. Only devices you connect yourself, such as your phone, can show your game data.
+- The only thing Starboard contacts on the internet is GitHub: it asks for new versions when it starts and every six hours, and downloads updates from there. It sends no game data, but GitHub sees your IP address, as with any website.
 - Settings are in `%APPDATA%\Starboard`. Uninstalling leaves them there; delete that folder to remove them.
+
+## What Starboard reads
+- **The game's telemetry:** the game's official interface for tools like this one. Your telemetry passphrase is stored in Starboard's settings on your PC.
+- **Your screen:** when the features that need it are on, Starboard looks at the game's picture on your screen for the mining scan, the VTOL symbol and an open mobiGlas. These looks aren't saved. A picture is only saved when you take one yourself, for setting up the overlay or the scan areas.
+- **The game's log:** the first line of `Game.log` and of its older copies, to know how long you have played.
+- **The game's files:** icons, the HUD font and a few visor graphics are copied from your own installation during setup.
+- **Key presses:** while the overlay runs, Windows reports key presses to it, for its own keys (such as F9 and F10), the camera key and the AFK timer. They are not stored or sent.
+
+Game files are only ever read, never changed. An action in the game only happens when you press its button.
 
 ## Install
 Download `Starboard-Setup-<version>.exe` from [Releases](../../releases/latest) and run it. Later versions show up in Starboard itself, which asks before it installs them. What's new in each version is on the [Releases](../../releases) page.
 
 ## Help and privacy questions
-Open an [issue](../../issues). Please don't post your passphrase or your device link.
+Open an [issue](../../issues), or write to [d4ngrs.starboard@gmail.com](mailto:d4ngrs.starboard@gmail.com), for example for anything private. Please never send or post your passphrase or your device link.
+
+## Open source software
+Starboard is built with open source software. Thank you to everyone who works on it. The main parts:
+
+| Software | Licence |
+|---|---|
+| [Electron](https://www.electronjs.org/) | MIT |
+| [Python](https://www.python.org/) | PSF |
+| [FastAPI](https://fastapi.tiangolo.com/), [Pydantic](https://docs.pydantic.dev/) | MIT |
+| [Uvicorn](https://www.uvicorn.org/), [websockets](https://websockets.readthedocs.io/), [Protocol Buffers](https://protobuf.dev/) | BSD-3-Clause |
+| [gRPC](https://grpc.io/) | Apache-2.0 |
+| [Pillow](https://python-pillow.github.io/) | MIT-CMU |
+
+The game connection uses the Star Citizen SDK by Cloud Imperium Games, under the Star Citizen Developer Terms and Licence. The full licence texts of the software above, the SDK and the smaller parts come with the app: `resources\licenses` in the folder you installed it to, and Electron's own files next to `Starboard.exe`.
+
+## Licence and terms
+Starboard's own code is under the [MIT licence](LICENSE): you may use, change and share it. Some parts belong to others and keep their own terms:
+- `proto/` and the code generated from it in `gen/`: the [Star Citizen Developer Terms and Licence](proto/LICENSE), which only allows free Star Citizen projects. Starboard needs these files to talk to the game.
+- `src/web/fonts/`: the Orbitron font, under the [SIL Open Font License](src/web/fonts/Orbitron-OFL.txt).
+- The "Made by the Community" badge: from the official Star Citizen Fankit, not covered by the MIT licence.
+
+Starboard is free and comes as it is, without warranty, as far as the law allows. Using it is your own decision: Cloud Imperium Games hasn't reviewed or approved it.
 
 ## Disclaimer & Legal Notice
-<img src="made-by-the-community.png" width="96" height="96" alt="Star Citizen: Made by the Community">
+<img src="src/web/made-by-the-community.png" width="96" height="96" alt="Star Citizen: Made by the Community">
 
 This is an unofficial Star Citizen app, not affiliated with the Cloud Imperium group of companies. All content on this project not authored by its host or users are property of their respective owners.
 

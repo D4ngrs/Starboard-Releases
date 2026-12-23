@@ -1,0 +1,9 @@
+grpcio
+grpcio-tools
+pytest
+fastapi
+uvicorn
+websockets
+httpx2
+zstandard
+Pillow

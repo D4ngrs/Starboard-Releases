@@ -1,0 +1,8 @@
+{
+  "name": "starboard-packaging",
+  "private": true,
+  "description": "The build tool for Starboard's setup file (scripts/build_app.ps1); apart from app/, whose Electron it reuses",
+  "devDependencies": {
+    "electron-builder": "26.18.0"
+  }
+}

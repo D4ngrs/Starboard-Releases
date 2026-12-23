@@ -1,0 +1,48 @@
+:root {
+	/* Starboard: dark glass over a soft glow, like the icon's panes. A theme (html[data-theme], below) changes the
+	   accent and the glow only; the state colours (good, warn, bad) keep their meaning in every theme. */
+	--bg: #080b0f; --surface-1: #10151b; --surface-2: #161c23; --surface-3: #1f262f;
+	--line: rgba(190, 225, 245, 0.12); --line-control: rgba(190, 225, 245, 0.24);
+	--ink: #e8eef2; --ink-muted: #a0adb7; --ink-subtle: #808d98;
+	--accent: #36e3ff; --accent-ink: #04161b;
+	--glow-a: rgba(54, 227, 255, 0.12); --glow-b: rgba(130, 110, 255, 0.09);
+	--good: #7dcf9b; --warn: #e3b263; --bad: #ef7d73; --led-idle: #4a5058;
+	--glass: linear-gradient(180deg, rgba(170, 205, 230, 0.085), rgba(170, 205, 230, 0.04));
+	--glass-solid: rgba(16, 21, 27, 0.72); --glass-edge: rgba(190, 225, 245, 0.13); --glass-hi: rgba(220, 245, 255, 0.22);
+	--radius-sm: 6px; --radius-md: 10px; --radius-lg: 14px;
+	--font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+	--font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+	--font-num: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;  /* the drawn gauges' numbers */
+	--focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+	color-scheme: dark;
+}
+/* Themes: the Starboard look in other colours, and the game's HUD styles. Where a game colour is close to a state
+   colour, that state colour moves away from it so on, moving and alarm stay apart. */
+html[data-theme="violet"] { --accent: #a78bfa; --accent-ink: #160d2e; --glow-a: rgba(167, 139, 250, 0.13); --glow-b: rgba(54, 227, 255, 0.06); }
+html[data-theme="magenta"] { --accent: #ff5fc8; --accent-ink: #2a0820; --glow-a: rgba(255, 95, 200, 0.11); --glow-b: rgba(120, 90, 255, 0.08); }
+html[data-theme="ice"] { --accent: #dfe9f2; --accent-ink: #0d1318; --glow-a: rgba(200, 225, 245, 0.07); --glow-b: rgba(150, 170, 200, 0.05); }
+html[data-theme="hud-default"] { --accent: #4fb0ff; --accent-ink: #04182a; --glow-a: rgba(79, 176, 255, 0.13); --glow-b: rgba(60, 120, 200, 0.07); }
+html[data-theme="hud-aegis"] { --accent: #8cc4e0; --accent-ink: #0a1a22; --glow-a: rgba(140, 196, 224, 0.10); --glow-b: rgba(90, 120, 150, 0.07); }
+html[data-theme="hud-anvil"] { --accent: #5ef0a8; --accent-ink: #052016; --glow-a: rgba(94, 240, 168, 0.10); --glow-b: rgba(60, 150, 120, 0.07); --good: #b8f5d8; }
+html[data-theme="hud-argo"] { --accent: #ffb000; --accent-ink: #261a00; --glow-a: rgba(255, 176, 0, 0.11); --glow-b: rgba(255, 120, 0, 0.05); --warn: #fff1a8; }
+html[data-theme="hud-drake"] { --accent: #ff7a1a; --accent-ink: #2a1200; --glow-a: rgba(255, 122, 26, 0.12); --glow-b: rgba(255, 60, 30, 0.05); --warn: #ffe27a; }
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: radial-gradient(45% 40% at 12% 8%, var(--glow-a), transparent 70%), radial-gradient(40% 35% at 92% 95%, var(--glow-b), transparent 70%), var(--bg); background-attachment: fixed; color: var(--ink); font-family: var(--font-sans); font-size: 14px; line-height: 20px; }
+.label { color: var(--ink-subtle); font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 500; }
+button, select, input { font: inherit; color: var(--ink); }
+button { appearance: none; min-height: 36px; padding: 0 14px; border-radius: var(--radius-md); border: 1px solid var(--glass-edge); background: var(--glass); box-shadow: inset 0 1px 0 var(--glass-hi); font-weight: 600; cursor: pointer; }
+button:hover { background: rgba(170, 205, 230, 0.13); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+button.primary, button[aria-pressed="true"].primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: 0.4; cursor: default; }
+button:disabled:hover { background: var(--glass); }
+button.primary:disabled:hover { background: var(--accent); }
+select, input { min-height: 36px; padding: 0 12px; border-radius: var(--radius-sm); border: 1px solid var(--line-control); background: var(--surface-2); }
+button.primary { box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 35%, transparent); }
+select:focus, input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.meter { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.meter > span { display: block; height: 100%; width: 0; background: var(--ink-muted); transition: width .25s linear; }
+@media (prefers-reduced-motion: reduce) { .meter > span { transition: none; } }
+.resize { display: none; position: absolute; right: 5px; bottom: 5px; width: 10px; height: 10px; border-right: 2px solid var(--accent); border-bottom: 2px solid var(--accent); border-bottom-right-radius: 3px; cursor: nwse-resize; }

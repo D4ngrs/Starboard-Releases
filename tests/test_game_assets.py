@@ -1,0 +1,61 @@
+import struct
+import zlib
+from pathlib import Path
+
+import zstandard
+
+from src import game_assets
+
+
+def make_install(root, channels_with_p4k, other=()):
+	base = root / "Roberts Space Industries" / "StarCitizen"
+	for channel in channels_with_p4k:
+		(base / channel).mkdir(parents=True)
+		(base / channel / "Data.p4k").write_bytes(b"")
+	for channel in other:
+		(base / channel).mkdir(parents=True)
+	return base
+
+
+def test_find_installs_channels(tmp_path):
+	base = make_install(tmp_path / "Games here", ["PTU", "LIVE"], other=["Other"])
+	found = game_assets.find_installs([base])
+	assert found == [
+		{"channel": "LIVE", "p4k": str(base / "LIVE" / "Data.p4k")},
+		{"channel": "PTU", "p4k": str(base / "PTU" / "Data.p4k")},
+	]
+
+
+def test_find_installs_several_roots_and_missing(tmp_path):
+	a = make_install(tmp_path / "a", ["PTU"])
+	assert game_assets.find_installs([tmp_path / "nowhere", a]) == [{"channel": "PTU", "p4k": str(a / "PTU" / "Data.p4k")}]
+	assert game_assets.find_installs([]) == []
+
+
+def fake_p4k(path, files):
+	"""A tiny ZIP64 archive the reader understands: zstd entries (method 100) and a central directory."""
+	blob = bytearray()
+	central = bytearray()
+	for name, data in files.items():
+		comp = zstandard.ZstdCompressor().compress(data)
+		offset = len(blob)
+		encoded = name.encode()
+		blob += struct.pack("<IHHHHHIIIHH", 0x04034B50, 45, 0, 100, 0, 0, zlib.crc32(data), len(comp), len(data), len(encoded), 0)
+		blob += encoded + comp
+		central += struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 45, 45, 0, 100, 0, 0, zlib.crc32(data), len(comp),
+			len(data), len(encoded), 0, 0, 0, 0, 0, offset) + encoded
+	start = len(blob)
+	blob += central
+	blob += struct.pack("<IQHHIIQQQQ", 0x06064B50, 44, 45, 45, 0, 0, len(files), len(files), len(central), start)  # ZIP64 end
+	path.write_bytes(bytes(blob))
+
+
+def test_extract_writes_icons_and_reports_progress(tmp_path):
+	icon_path = game_assets.V + game_assets.ICONS["uec"]
+	p4k = tmp_path / "Data.p4k"
+	fake_p4k(p4k, {icon_path: b"<svg/>"})
+	calls = []
+	missing = game_assets.extract(p4k, tmp_path / "out", lambda done, total: calls.append((done, total)))
+	assert (tmp_path / "out" / "uec.svg").read_bytes() == b"<svg/>"
+	assert game_assets.HUD_FONT_SWF in missing  # the fake has no font
+	assert calls and calls[-1][0] == calls[-1][1] and calls[-1][1] > 1

@@ -1,0 +1,10 @@
+{
+  "name": "sc-companion-overlay",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Starboard's in-game overlay window: a see-through, click-through window for src/web/overlay.html, driven by src/hud_overlay.py",
+  "main": "main.js",
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

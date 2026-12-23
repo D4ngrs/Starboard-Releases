@@ -1,0 +1,14 @@
+{
+  "name": "starboard",
+  "productName": "Starboard",
+  "private": true,
+  "version": "0.4.0",
+  "description": "Starboard for Star Citizen: second screen, button panel and in-game overlay",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}
