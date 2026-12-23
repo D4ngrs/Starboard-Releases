@@ -4,6 +4,14 @@ A free second screen and in-game overlay for Star Citizen on Windows. The setup 
 
 **This is an unofficial Star Citizen app, not affiliated with the Cloud Imperium group of companies.** Starboard is an independent project, neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
 
+![Starboard's Info page during the demo flight: speed, G, shields and warnings change live](media/demo.gif)
+
+| Arrange the overlay | Four designs, nine colour themes |
+|---|---|
+| ![The Overlay page with panels placed on a preview of the screen](media/overlay.png) | ![The same page in the Hologram and the Terminal design](media/designs.png) |
+
+All values are from the built-in demo. Game icons come from your own installation and aren't shown here.
+
 ## What it does
 - Shows live information about you and your ship from the game's official telemetry interface, in four designs and nine colour themes.
 - Gives you button pages, on your PC or on a phone or tablet in your home network. Every action is one you press yourself.
