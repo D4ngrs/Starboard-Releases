@@ -37,6 +37,6 @@ Settings are in `%APPDATA%\Starboard` when Starboard is installed on the same PC
 - The public code: `python scripts/publish_code.py "Starboard <version>"` shows what would change, `--push` publishes it as one commit.
 
 ## Limits
-- The telemetry has no camera view, so the overlay counts F4 presses. "Reset to first person" in the Overlay tab puts it right.
+- The telemetry has no camera view, so the overlay counts presses of the camera key (F4, or what is set in Settings, "Keys"). "Reset to first person" in the Overlay tab puts it right.
 - The setup file isn't signed, so Windows may warn that the publisher is unknown.
 - Windows only for now.

@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hotkeys  # noqa: E402
+import keybinds  # noqa: E402
 import overlay_gate  # noqa: E402
 import overlay_window  # noqa: E402
 import app_paths  # noqa: E402
@@ -30,9 +31,6 @@ AFK_REPORT_INTERVAL = 0.5  # seconds between in-game activity reports while keys
 # Left, right, middle, X1, X2. Polled, not hooked: a low-level mouse hook would sit in the
 # path of every mouse move and add input lag in game.
 MOUSE_BUTTONS = (0x01, 0x02, 0x04, 0x05, 0x06)
-VK_F4 = 0x73
-VK_F9 = 0x78
-VK_F10 = 0x79
 GWL_EXSTYLE = -20
 WS_EX_TRANSPARENT = 0x00000020
 WS_EX_LAYERED = 0x00080000
@@ -202,14 +200,16 @@ def take_screenshot(rect, server, page, grab=grab_png):
 	server.post_bytes(f"/api/overlay/screenshot/{page}", grab(rect), "image/png")
 
 
-def key_action(vk, game_foreground, in_game, editing):
-	"""What a global key press does: F10 edit mode (anywhere), F4 follows the game's camera (1st/3rd person, in game,
-	not while editing), F9 turns the overlay off and on by hand while the game is in front (user, 2026-12-21)."""
-	if vk == VK_F10:
+def key_action(keys, vk, held, game_foreground, in_game, editing):
+	"""What a global key press does (keybinds.py; the defaults in brackets): edit mode (F10; a function key anywhere,
+	others in the game or while editing), the game's camera (F4: 1st/3rd person, in game, not while editing), the overlay
+	off and on by hand while the game is in front (F9; user, 2026-12-21)."""
+	action = keybinds.action_for(keys, vk, held)
+	if action == "edit" and (game_foreground or editing or vk in keybinds.FUNCTION_KEYS):
 		return "edit"
-	if vk == VK_F4 and game_foreground and in_game and not editing:
+	if action == "camera" and game_foreground and in_game and not editing:
 		return "camera"
-	if vk == VK_F9 and game_foreground:
+	if action == "toggle" and game_foreground:
 		return "toggle"
 	return None
 
@@ -229,14 +229,20 @@ def heartbeat_due(last, now, interval=HEARTBEAT_INTERVAL):
 
 
 
-# first + one third-person view; other seats seem to have one more.
-DEFAULT_CAMERA_VIEWS = {"pilot": 2, "seated": 3, "on_foot": 3, "eva": 3}
+# First person + the third-person views: one in seats with a station (pilot, turret, bridge), two on foot and in seats
+# without one (bed, bar, drop seat; user and a friend's test, 2026-12-24).
+DEFAULT_CAMERA_VIEWS = {"pilot": 2, "turret": 2, "crew": 2, "seated": 3, "on_foot": 3, "eva": 3}
 
 
 def camera_situation(telemetry):
 	locomotion = telemetry.get("locomotion") or ""
 	if locomotion.endswith("SEATED"):
-		return "pilot" if (telemetry.get("crew_role") or "").endswith("PILOT") else "seated"
+		role = telemetry.get("crew_role") or ""
+		if role.endswith("PILOT"):
+			return "pilot"
+		if telemetry.get("turret") or role.endswith("GUNNER"):
+			return "turret"
+		return "crew" if role.endswith("ROLE_CREW") else "seated"
 	if locomotion.endswith("EVA"):
 		return "eva"
 	return "on_foot"
@@ -428,6 +434,8 @@ class HudOverlay:
 		self.camera = CameraView(load_config().get("hud_camera_views"))
 		self.snapshot_seen = None
 		self.keys = None
+		self.keybinds = keybinds.clean(load_config().get("overlay_keys"))
+		self.choosing_key = False
 		previous_foreground = self.foreground_window()
 		self.window = overlay_window.launch(f"{SERVER}/overlay{token_query()}")
 		self.hud_hwnd = overlay_window.find_window(self.window.pid)
@@ -435,12 +443,12 @@ class HudOverlay:
 			self.window.kill()
 			raise RuntimeError("The overlay window didn't open (is Starboard running?)")
 		if os.name == "nt":
-			self.keys = hotkeys.RawKeyboard([VK_F4, VK_F9, VK_F10], on_key_down=self.on_key_down, on_mouse=self.on_game_input, tap_keys=[VK_F4])
+			self.keys = hotkeys.RawKeyboard(keybinds.codes(self.keybinds), on_key_down=self.on_key_down, on_mouse=self.on_game_input, tap_keys=keybinds.tap_codes(self.keybinds))
 			self.keys.start()
 		self.set_click_through(True)
 		if os.name == "nt":
 			# The gate owns showing, hiding, size and Z-order of the window from here on.
-			# Keyboard focus never reaches this window; F4/F10 are read globally in poll_keys.
+			# Keyboard focus never reaches this window; the keys are read globally in poll_keys.
 			self.gate = overlay_gate.GameWindowGate(
 				self.hud_hwnd,
 				target=target,
@@ -505,6 +513,15 @@ class HudOverlay:
 		self.camera_hidden = self.camera.third_person
 		self.apply_hidden()
 
+	def follow_keybinds(self, control):
+		"""Keys changed in Settings work at once; while one is being chosen there, no key does anything here."""
+		self.choosing_key = bool(control.get("choosing_key"))
+		keys = keybinds.clean(control["keys"]) if control.get("keys") else self.keybinds
+		if keys != self.keybinds:
+			self.keybinds = keys
+			if self.keys:
+				self.keys.listen_for(keybinds.codes(keys), keybinds.tap_codes(keys))
+
 	def reset_camera(self):
 		"""The Overlay tab's "Reset to first person": F4 tracking can get out of step with the game (a missed press);
 		this sets it back to first person and clears the request."""
@@ -549,8 +566,10 @@ class HudOverlay:
 		self.report_game_input()
 		self.follow_mobiglas()
 		presses = self.keys.take() if self.keys else []
-		for vk in presses:
-			action = key_action(vk, self.game_in_foreground, self.game_in_game, self.editing)
+		if self.choosing_key:
+			presses = []  # they are for the Settings page
+		for vk, held in presses:
+			action = key_action(self.keybinds, vk, held, self.game_in_foreground, self.game_in_game, self.editing)
 			if action == "edit":
 				self.toggle_edit()
 			elif action == "camera":
@@ -638,6 +657,7 @@ class HudOverlay:
 		if control and control.get("screenshot"):
 			self.take_game_screenshot(telemetry)
 		if control:
+			self.follow_keybinds(control)
 			if control["editing"] != self.editing:
 				self.set_edit(control["editing"], tell_server=False)
 			self.sync_foreground_visibility(control)

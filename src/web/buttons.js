@@ -3,9 +3,13 @@
 import { GRID, api, el, iconUrl, isPhone, onTelemetry, telemetry, toast, withToken } from "./core.js";
 import { GAME, gameIcon } from "./game-icons.js";
 import { SAFETY_DONE_MS, press, safetyTaps, tapsSoFar } from "./safety.js";
-import { FAST_TILES, TILES, TILE_GROUPS, fitTile, tileFitHtml, tileHtml, updateTile } from "./tiles.js";
+import { FAST_TILES, GRAPH_HOVER, TILES, TILE_GROUPS, activityData, fitTile, graphData, tileFitHtml, tileHtml, updateTile, usualSize } from "./tiles.js";
+import { mapData } from "./map-data.js";
+import { SAMPLE_WHERE } from "./map-logic.js";
+import { initListScroll, keepPlace, sampleActivity } from "./activity.js";
 import { withSampleScan, withSampleShip } from "./sample.js";
 import { applyParts } from "./tile-text.js";
+import { comboParts, isCombo, settle, tilesOf } from "./combo.js";
 import { bindPress, watchSwipe } from "./touch.js";
 
 export const DEFAULT_COLS = 36;
@@ -74,6 +78,7 @@ export function normalizeWidget(widget) {
 	if (widget.rowspan == null) widget.rowspan = Math.max(1, Math.round((widget.h || 72) / GRID));
 	if (widget.fire_on !== "release") widget.fire_on = "press";
 	if (!widget.kind) widget.kind = "button";
+	settle(widget, usualSize);
 	return widget;
 }
 
@@ -250,6 +255,74 @@ function safetyPress(button, widget, taps) {
 	return result.fire;
 }
 
+/** The info for a tile. While editing, ship tiles show a sample ship when the player isn't in one, so they can be sized. */
+function infoFor(tile, live) {
+	if (B.editing && tile === "activity" && !activityData.events.length) return { info: { ...(live || {}), activity: sampleActivity() }, sample: true };
+	if (B.editing && tile === "map" && !(mapData.where && mapData.where.place)) return { info: { ...(live || {}), map: SAMPLE_WHERE }, sample: true };
+	return B.editing && SHIP_TILES.has(tile) ? withSampleShip(live) : B.editing && TILE_GROUPS.Mining.includes(tile) ? withSampleScan(live) : { info: live, sample: false };
+}
+
+/** An info tile's parts: itself, or in a combined tile (combo.js) each of its tiles with its own box. */
+function partsOf(element, widget) {
+	if (!isCombo(widget)) return [[element, widget]];
+	const parts = comboParts(widget);
+	while (element.querySelectorAll(":scope > .combo-part").length < parts.length) {
+		const box = el("div", "info combo-part");
+		box.innerHTML = tileFitHtml("");
+		element.appendChild(box);
+	}
+	return parts.map((part, i) => [element.querySelectorAll(":scope > .combo-part")[i], part]);
+}
+
+/** Draw an info tile's content anew. */
+export function drawTile(element, widget) {
+	if (widget.kind !== "info") return;
+	const live = telemetry && telemetry.info;
+	let sample = false;
+	for (const [box, part] of partsOf(element, widget)) {
+		const shown = infoFor(part.tile, live);
+		sample ||= shown.sample;
+		if (part.box) Object.assign(box.style, { left: part.box.x * GRID + "px", top: part.box.y * GRID + "px", width: part.box.w * GRID + "px", height: part.box.h * GRID + "px" });
+		if (part.box) box.dataset.part = part.id;
+		applyParts(box, part, TILES[part.tile]);
+		const fit = box.querySelector(":scope > .tile-fit"), html = tileHtml(part.tile, shown.info, part);
+		fit.innerHTML = html;
+		fit.dataset.html = html;
+		if (box.isConnected) fitTile(box);
+	}
+	element.classList.toggle("sample", sample);
+	matchParts(element, widget);
+}
+
+/** One tile outside a page, as the tour shows it: {element, draw}. The element must be in the document when it is drawn. */
+export function liveTile(tile) {
+	const { w } = usualSize(tile), widget = normalizeWidget({ id: `live-${tile}`, kind: "info", tile, col: 1, row: 1, colspan: Math.min(w, 13), rowspan: 9 });
+	const element = el("div", "widget info");
+	Object.assign(element.style, { width: widget.colspan * GRID + "px", height: widget.rowspan * GRID + "px" });
+	element.innerHTML = tileFitHtml("");
+	return { element, draw: () => {
+		drawTile(element, widget);
+		element.classList.remove("sample");  // its dashed frame belongs to the editor
+	} };
+}
+
+/** Make a combined tile look like one: tiles of the same kind of size are drawn equally large, and when all of them say
+ * "not in a ship", once is enough. */
+function matchParts(element, widget) {
+	if (!isCombo(widget)) return;
+	const boxes = [...element.querySelectorAll(":scope > .combo-part")], tiles = tilesOf(widget), off = boxes.length > 0 && boxes.every(box => box.querySelector(".no-ship"));
+	if (element.classList.toggle("all-off", off) !== (element.dataset.off === "true")) {
+		element.dataset.off = off;
+		if (element.isConnected) boxes.forEach(box => fitTile(box));
+	}
+	if (off || !element.isConnected) return;
+	const scale = i => Number(boxes[i].querySelector(":scope > .tile-fit").dataset.scale), sizes = tiles.map(one => JSON.stringify([usualSize(one.tile), one.w, one.h]));
+	for (const size of new Set(sizes)) {
+		const same = boxes.map((_, i) => i).filter(i => sizes[i] === size), least = Math.min(...same.map(scale));
+		for (const i of same) if (scale(i) > least * 1.02) fitTile(boxes[i], least);
+	}
+}
+
 const SHIP_TILES = new Set([...TILE_GROUPS.Ship, ...TILE_GROUPS.Flight, ...TILE_GROUPS.Warnings]);
 
 export function render() {
@@ -271,16 +344,16 @@ export function render() {
 		if (iconName && widget.show_label) element.classList.add("with-label");
 		if (widget.kind === "info") {
 			element.classList.add("info");
-			applyParts(element, widget, TILES[widget.tile]);
 		}
 		else if (widget.kind !== "button") element.classList.add("tile");
 		applyWidgetState(element, widget);
 		if (widget.kind === "info") {
-			// While editing, ship tiles show a sample ship when the player isn't in one, so they can be sized.
-			const { info, sample } = B.editing && SHIP_TILES.has(widget.tile) ? withSampleShip(telemetry && telemetry.info)
-				: B.editing && TILE_GROUPS.Mining.includes(widget.tile) ? withSampleScan(telemetry && telemetry.info) : { info: telemetry && telemetry.info, sample: false };
-			element.classList.toggle("sample", sample);
-			element.innerHTML = tileFitHtml(tileHtml(widget.tile, info));
+			if (isCombo(widget) && !tilesOf(widget).length) {  // a custom tile without tiles: only there while editing
+				element.classList.add("empty");
+				element.appendChild(el("span", "combo-hint", "Drop tiles here"));
+			}
+			if (isCombo(widget)) partsOf(element, widget);  // the boxes come first, so the resize corner stays on top
+			else element.innerHTML = tileFitHtml("");
 			if (B.editing) B.editHooks.decorate(element, widget);
 		} else if (B.editing) {
 			if (iconName) {
@@ -312,7 +385,7 @@ export function render() {
 			element.appendChild(button);
 		}
 		canvas.appendChild(element);
-		if (widget.kind === "info") fitTile(element);  // measured once it is in the page
+		drawTile(element, widget);  // measured, so once it is in the page
 	}
 	renderSwipeBar();
 	if (B.editHooks) B.editHooks.afterRender();
@@ -386,19 +459,58 @@ document.addEventListener("viewchange", () => requestAnimationFrame(() => {
 /** Refresh the info tiles on the page from a telemetry frame: four times a second, moving gauges with every frame. */
 let lastTileUpdate = 0, lastFastUpdate = 0;
 function updateInfoTiles(data) {
+	graphData.follow(data && data.graph);
+	activityData.follow(data && data.activity);
+	mapData.follow(data && data.map);
 	const now = Date.now(), all = now - lastTileUpdate >= 240;
 	if (B.editing || (!all && now - lastFastUpdate < 40)) return;
 	if (all) lastTileUpdate = now;
 	lastFastUpdate = now;
 	for (const widget of B.layout.widgets) {
-		if (widget.kind !== "info" || (!all && !FAST_TILES.has(widget.tile))) continue;
+		if (widget.kind !== "info" || (!all && !tilesOf(widget).some(one => FAST_TILES.has(one.tile)))) continue;
 		const element = document.querySelector(`#canvas .widget[data-id="${CSS.escape(widget.id)}"]`);
-		const html = tileHtml(widget.tile, data && data.info);
-		const box = element && element.querySelector(":scope > .tile-fit");
-		if (!box) continue;
-		const fixed = Boolean(box.querySelector(":scope > .g-svg"));  // a drawing of one size: nothing to fit again
-		if (updateTile(box, html) && !(fixed && box.querySelector(":scope > .g-svg"))) fitTile(element);
+		if (element) refreshTile(element, widget, data && data.info, all);
 	}
+}
+
+const FIXED = ":scope > :is(.g-svg, .g-graph, .g-activity, .g-map)";  // a drawing of one size: nothing to fit again
+function refreshTile(element, widget, info, all = true) {
+	let fitted = false;
+	for (const [box, part] of partsOf(element, widget)) {
+		const fit = box.querySelector(":scope > .tile-fit");
+		if (!fit || !all && !FAST_TILES.has(part.tile)) continue;
+		const html = tileHtml(part.tile, info, part), fixed = Boolean(fit.querySelector(FIXED));
+		if (keepPlace(fit, () => updateTile(fit, html)) && !(fixed && fit.querySelector(FIXED))) {
+			fitTile(box);
+			fitted = true;
+		}
+	}
+	if (fitted) matchParts(element, widget);
+}
+
+/** Point at a graph (or touch it): a line there, with the values of that moment. */
+function initGraphHover() {
+	const canvas = document.getElementById("canvas");
+	const point = (id, at) => {
+		const before = GRAPH_HOVER.id;
+		if (before === id && at === GRAPH_HOVER.at) return;
+		Object.assign(GRAPH_HOVER, { id, at });
+		for (const one of new Set([before, id])) {
+			const own = one && one.split("/")[0];  // "<widget>/<part>" in a combined tile
+			const widget = own && B.layout.widgets.find(item => item.id === own), element = widget && canvas.querySelector(`.widget[data-id="${CSS.escape(own)}"]`);
+			if (element) refreshTile(element, widget, telemetry && telemetry.info);
+		}
+	};
+	const move = event => {
+		const graph = !B.editing && event.target.closest(".g-graph"), element = graph && graph.closest(".combo-part, .widget");
+		if (!element) return point(null, 0);
+		const box = graph.getBoundingClientRect(), [, left, width] = graph.dataset.plot.split(" ").map(Number);
+		const x = (event.clientX - box.left) / box.width * parseFloat(graph.style.width);
+		point(element.dataset.part || element.dataset.id, Math.max(0, Math.min(1, (x - left) / width)));
+	};
+	canvas.addEventListener("pointermove", move);
+	canvas.addEventListener("pointerdown", move);
+	for (const end of ["pointerleave", "pointercancel"]) canvas.addEventListener(end, () => point(null, 0));
 }
 
 export function currentPage() {
@@ -545,6 +657,15 @@ export function setDevice(device) {
 
 export function initButtons() {
 	initSwipe();
+	initGraphHover();
+	initListScroll(document.getElementById("canvas"), () => B.editing);
+	// A tap on a Map tile opens the Map page; a swipe over it doesn't.
+	let pressed = null;
+	document.getElementById("canvas").addEventListener("pointerdown", event => { pressed = [event.clientX, event.clientY]; });
+	document.getElementById("canvas").addEventListener("click", event => {
+		if (B.editing || !event.target.closest(".g-map") || pressed && Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) > 8) return;
+		document.dispatchEvent(new CustomEvent("openmap"));
+	});
 	B.device = isPhone() ? "phone" : "tablet";  // settings (phone width) are loaded by now
 	document.getElementById("page_follow").addEventListener("click", () => setFollow(!B.followGame));
 	document.getElementById("page_select").addEventListener("change", event => {

@@ -4,6 +4,8 @@
 // another has that value. A `def` may be a function of the app's settings: settings that were shared by all tiles
 // before (2026-12-23) stay what the player had chosen.
 
+import { TIMES } from "./graph.js";
+
 const T = (key, label, def = true, more = {}) => ({ key, label, type: "toggle", def, ...more });
 const R = (key, label, min, max, step, unit, def, more = {}) => ({ key, label, type: "range", min, max, step, unit, def, ...more });
 const C = (key, label, options, def = options[0][0], more = {}) => ({ key, label, type: "choice", options, def, ...more });
@@ -19,6 +21,9 @@ const gauge = (warn, bad, limit = warn, more = []) => [SYMBOL, RING, VALUE, ...m
 	R("limit", "Low is under", 5, 95, 5, "%", limit, { when: { show: "low" } }),
 	R("warn", "Yellow under", 0, 100, 5, "%", warn), R("bad", "Red under", 0, 100, 5, "%", bad),
 	T("flash", "Blink when red", false)];
+
+/** Shown always, or when a value passes its yellow limit and a while longer. */
+const WHEN_BAD = [C("show", "Shows", [["always", "Always"], ["bad", "When bad"]]), stay(5, "Stays", { when: { show: "bad" } })];
 
 const HIT = [C("show", "Shows", [["always", "Always"], ["low", "When low"], ["hit", "When hit"]]),
 	R("limit", "Low is under", 5, 95, 5, "%", 70, { when: { show: "low" } }), stay(10, "Stays after a hit", { when: { show: "hit" } }),
@@ -57,6 +62,9 @@ export const OVERLAY_TILES = {
 	// Flight
 	flight: { label: "Flight", group: "Flight", slots: 4, options: [TEXT, T("compass", "Compass"), T("speed", "Speed"), T("altitude", "Above sea level"), T("ground", "Above ground"), T("climb", "Climb"), T("g", "G"),
 		C("unit", "Speed in", [["ms", "m/s"], ["kmh", "km/h"]]), T("landed", "Also while landed")] },
+	graph: { label: "Flight graph", group: "Flight", slots: 2, options: [TEXT, T("speed", "Speed"), T("altitude", "Altitude", false), T("ground", "Above ground", false), T("value", "Value now"),
+		T("high", "Highest", false), T("average", "Average", false), T("grid", "Grid", false), T("marks", "Event marks", false),
+		C("seconds", "Time", TIMES.map(([seconds, name]) => [String(seconds), name]), "30"), C("unit", "Speed in", [["ms", "m/s"], ["kmh", "km/h"]]), T("landed", "Also while landed")] },
 	landing: { label: "Landing", group: "Flight", slots: 3, options: [TEXT, T("bar", "Height bar"), T("ground", "Height"), T("sink", "Sink rate"), T("gear", "Gear"),
 		R("below", "Shows under", 50, 2000, 50, "m", 500), R("slower", "and slower than", 30, 500, 10, "m/s", 150), R("stay", "Stays after landing", 0, 60, 1, "s", 5),
 		T("gearwarn", "Gear warning"), R("gearbelow", "Gear warning under", 20, 500, 10, "m", 150, { when: { gearwarn: true } }), R("fast", "\"Too fast\" from", 1, 10, 1, "s before", 3), T("geardown", "Gear left down")] },
@@ -74,7 +82,15 @@ export const OVERLAY_TILES = {
 	balance: { label: "Balance", group: "Other", slots: 4, options: [TEXT, T("balance", "Balance"), T("session", "This session"), C("show", "Shows", [["always", "Always"], ["change", "On a change"]]), stay(10, "Stays", { when: { show: "change" } })] },
 	crime: { label: "CrimeStat", group: "Other", options: [SYMBOL, RING, VALUE, C("show", "Shows", [["wanted", "When wanted"], ["always", "Always"]])] },
 	time: { label: "Time", group: "Other", slots: 3, options: [TEXT, T("clock", "Clock"), T("played", "Time played"), C("hours", "Clock", [["24", "24 h"], ["12", "12 h"]]), T("seconds", "Seconds", false)] },
-	server: { label: "Server", group: "Other", slots: 3, options: [TEXT, T("fps", "Server FPS"), T("ping", "Ping"), T("loss", "Packet loss", false), C("show", "Shows", [["always", "Always"], ["bad", "When bad"]]), R("limit", "Bad FPS under", 5, 30, 1, "", 20), R("slow", "Bad ping over", 40, 400, 10, "ms", 100)] },
+	// Performance (sent only while the game's telemetry debug info is on)
+	performance: { label: "Game performance", group: "Performance", slots: 3, options: [TEXT, T("fps", "FPS"), T("frame", "Frame time"), T("slowest", "Slowest part"), ...WHEN_BAD,
+		R("warn", "Yellow under", 10, 240, 5, "FPS", 50), R("bad", "Red under", 5, 240, 5, "FPS", 25)] },
+	network: { label: "Network", group: "Performance", slots: 4, options: [TEXT, T("ping", "Ping"), T("loss", "Packet loss"), T("down", "Received"), T("up", "Sent"), ...WHEN_BAD,
+		R("warn", "Ping yellow over", 20, 400, 10, "ms", 60), R("bad", "Ping red over", 20, 600, 10, "ms", 120), R("losswarn", "Loss yellow over", 0, 20, 1, "%", 1), R("lossbad", "Loss red over", 0, 50, 1, "%", 5)] },
+	server: { label: "Server", group: "Performance", slots: 3, options: [TEXT, T("fps", "Server FPS"), T("ping", "Ping"), T("loss", "Packet loss", false), T("hitches", "Hitches", false), T("slowest", "Slowest frame", false), T("shard", "Shard name", false),
+		C("show", "Shows", [["always", "Always"], ["bad", "When bad"]]), R("limit", "Bad FPS under", 5, 30, 1, "", 20), R("slow", "Bad ping over", 40, 400, 10, "ms", 100)] },
+	vram: { label: "Video memory", group: "Performance", slots: 2, options: [TEXT, T("bar", "Bar"), VALUE, C("unit", "Value as", [["gb", "GB"], ["pct", "Percent"]]), ...WHEN_BAD,
+		R("warn", "Yellow over", 5, 100, 5, "%", 80), R("bad", "Red over", 5, 100, 5, "%", 90)] },
 };
 
 /** Settings every tile has. */

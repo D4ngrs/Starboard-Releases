@@ -2,10 +2,16 @@
 // Icons come from src/web/sc-icons/ (copied from the player's own game by scripts/extract_icons.py);
 // when that folder is missing the tiles still work, just without icons.
 import { hitSides } from "./combat-text.js";
-import { withToken } from "./core.js";
+import { GRID, api, withToken } from "./core.js";
+import { ACTIVITY_PARTS, ActivityData, drawActivity, periodOf } from "./activity.js";
+import { GRAPH_PARTS, drawGraph, graphOptions } from "./graph.js";
+import { GraphData } from "./graph-data.js";
+import { mapData } from "./map-data.js";
+import { MAP_PARTS, mapTile } from "./map-logic.js";
 import { G_ZONES, dial, dialMax, heading, levelBar, number, pair, ring, shieldRings, tanks } from "./gauges.js";
 import { scanText } from "./overlay-logic.js";
 import { boostLevel, helmetLevel, hpLevel, levelOf, pct } from "./tile-logic.js";
+import { partShown } from "./tile-text.js";
 
 const DASH = "";  // an unknown value shows nothing (user rule: no "—"); the symbol and colour tell the state
 /** A part of a tile that the popover can show or hide (see tile-text.js); on is the default (true, false or "auto"). */
@@ -355,6 +361,28 @@ export const TILES = {
 		SPEED_SCALE.max = dialMax(flight.speed || 0, SPEED_STEPS, SPEED_SCALE.max);
 		return dial(flight.speed, SPEED_SCALE.max, { label: num(flight.speed), unit: "m/s", time: ringTime() });
 	} },
+	// The last half hour comes from the server (graph-data.js); the drawing fills the tile whatever its size.
+	graph: { label: "Flight graph", cols: 17, rows: 11, parts: GRAPH_PARTS, html: (info, widget) => {
+		const data = info.graph || graphData, options = graphOptions(widget);
+		if (!info.graph) graphData.want();
+		if (!data.now || !data.samples.length || data.samples.at(-1)[0] < data.now - options.seconds) return noShip("Flight graph");
+		const { width, height } = innerSize(widget);
+		return drawGraph({ width, height, data, options, icon, hover: GRAPH_HOVER.id === widget.id ? GRAPH_HOVER.at : null,
+			show: Object.fromEntries(GRAPH_PARTS.map(part => [part.key, partShown(widget, part)])) });
+	} },
+	// Counted by the server (activity.js); as many lines as the tile has room for.
+	activity: { label: "Activity", cols: 17, rows: 11, parts: ACTIVITY_PARTS, html: (info, widget) => {
+		if (!info.activity) activityData.want();
+		return drawActivity({ ...innerSize(widget), data: info.activity || activityData, period: periodOf(widget), icon,
+			show: Object.fromEntries(ACTIVITY_PARTS.map(part => [part.key, partShown(widget, part)])) });
+	} },
+	// The places come from the player's own game (map-data.js). A tap opens the Map page.
+	map: { label: "Map", cols: 11, rows: 8, parts: MAP_PARTS, html: (info, widget) => {
+		mapData.want();
+		return mapTile({ ...innerSize(widget), data: mapData, where: info.map || mapData.where, now: Date.now() / 1000,
+			show: Object.fromEntries(MAP_PARTS.map(part => [part.key, partShown(widget, part)])) })
+			|| `<span class="t-label">Map</span><span class="t-sub">${mapData.reading ? "Reading the map from your game" : "No map yet: see the Map page"}</span>`;
+	} },
 	compass: { label: "Compass", cols: 8, rows: 8, parts: [VALUE, P("text", "Unit")], html: ({ flight }) => flight ? heading(flight.heading) : noShip("Compass") },
 	altitude: { label: "Altitude and climb", cols: 11, rows: 5, parts: [VALUE, P("text", "Names and units")], html: ({ flight }) => {
 		if (!flight) return noShip("Altitude");
@@ -465,6 +493,12 @@ const GEAR = {
 	none: { color: "var(--ink-subtle)", text: "", short: "" },
 };
 const G_HISTORY = { at: 0, values: [] };  // the last G values, for the designs that write a history line
+export const graphData = new GraphData(() => api("/api/graph"));
+export const activityData = new ActivityData(() => api("/api/activity"));
+/** The graph pointed at: its widget and the place across it (0..1). */
+export const GRAPH_HOVER = { id: null, at: 0 };
+/** The room for a tile's content in px, for drawings that fill it (.tile-fit's edges and the border). */
+const innerSize = widget => ({ width: Math.floor(widget.colspan * GRID - 14), height: Math.floor(widget.rowspan * GRID - 14) });
 const SPEED_STEPS = [250, 500, 1000, 1500, 2000], SPEED_SCALE = { key: null, max: 0 };
 const still = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 /** Seconds for the slowly turning rings of the hologram dials; stands still with reduced motion. */
@@ -727,7 +761,7 @@ function fuelRow(iconName, fraction) {
 if (typeof document !== "undefined") {
 	const keys = new Set(Object.values(TILES).flatMap(tile => (tile.parts || []).map(part => part.key)));
 	const style = document.createElement("style");
-	style.textContent = [...keys].map(key => `.widget.info.hide-${key} .p-${key} { display: none !important; }`).join("\n");
+	style.textContent = [...keys].map(key => `.info.hide-${key} .p-${key} { display: none !important; }`).join("\n");
 	document.head.appendChild(style);
 }
 
@@ -739,25 +773,31 @@ export const TILE_GROUPS = {
 	You: ["position", "vitals", "health", "health_big", "heart", "heart_big", "food", "water", "oxygen", "helmet", "intox", "body_temp", "heart_monitor", "condition"],
 	Environment: ["outside_temp", "air", "pressure", "gravity", "radiation", "air_big", "climate"],
 	Ship: ["combat", "combat_alert", "hit_alert", "hull", "shield_total", "shields", "fuel", "hydrogen_fuel", "quantum_fuel", "quantum", "mode", "weapons", "countermeasures", "systems", "shield_rings", "fuel_tanks", "boost"],
-	Flight: ["flight", "gmeter", "speed_dial", "compass", "altitude", "landing", "gear", "coupled", "cruise", "flight_assists", "st_gear_down", "st_gear_up", "st_gear_moving", "st_landed",
+	Flight: ["flight", "graph", "gmeter", "speed_dial", "compass", "altitude", "landing", "gear", "coupled", "cruise", "flight_assists", "st_gear_down", "st_gear_up", "st_gear_moving", "st_landed",
 		"st_coupled_on", "st_decoupled", "st_esp", "st_g_safe", "st_proximity_assist", "st_gravity_compensation", "st_vtol"],
 	Warnings: ["warnings", "light_pwr", "light_wpn", "light_thr", "light_shld", "light_cool", "light_qdrv", "light_radr", "light_prox", "light_hit", "light_misl"],
 	Performance: ["performance", "network", "server", "vram"],
-	Travel: ["location", "zone", "contract"],
+	Travel: ["map", "location", "zone", "contract"],
 	Mining: ["scan", "rock"],
-	Other: ["balance", "uec", "crimestat", "crimestat_big"],
+	Other: ["activity", "balance", "uec", "crimestat", "crimestat_big"],
 };
 
-export function tileHtml(id, info) {
+/** widget: the tile's place and settings, for tiles that draw by them. */
+export function tileHtml(id, info, widget = { tile: id, colspan: 11, rowspan: 5, ...sizeOf(id) }) {
 	const tile = TILES[id];
 	if (!tile) return `<span class="t-sub">Unknown tile</span>`;
 	try {
-		return tile.html(info ? { ...EMPTY_INFO, ...info, you: info.you || {}, ship: info.ship || {} } : EMPTY_INFO);
+		return tile.html(info ? { ...EMPTY_INFO, ...info, you: info.you || {}, ship: info.ship || {} } : EMPTY_INFO, widget);
 	} catch {
 		return `<span class="t-label">${tile.label}</span><span class="t-sub">${DASH}</span>`;
 	}
 }
 
+
+/** A tile's usual size in cells, for combined tiles (combo.js). */
+export const usualSize = id => ({ w: TILES[id] ? TILES[id].cols : 5, h: TILES[id] ? TILES[id].rows : 5 });
+export const labelOf = id => TILES[id] ? TILES[id].label : id;
+const sizeOf = id => TILES[id] && { colspan: TILES[id].cols, rowspan: TILES[id].rows };
 
 /** Put a tile's new HTML into box. The part of a tile with a running heart-rate line only gets its numbers, colour
  * and ring updated, so the pulse keeps going; the rest of the tile (states, hit flash, other rings) is redrawn.
@@ -838,11 +878,12 @@ const MAX_GROW = 2, FILL = 0.9;
 /** Fit a tile's content to its tile: never cut off, and as large as the tile allows. The content is laid out
  * in a box of tile size / scale and scaled, so text and symbols change size together: down when it needs more
  * room than the tile has, up (to MAX_GROW) when it leaves room. Content that stretches to the tile's width
- * (bars, compass) leaves no room, so it keeps its size. */
-export function fitTile(tile) {
+ * (bars, compass) leaves no room, so it keeps its size. most: the largest scale allowed. */
+export function fitTile(tile, most = Infinity) {
 	const inner = tile.querySelector(":scope > .tile-fit");
 	if (!inner) return;
 	inner.style.width = inner.style.height = inner.style.transform = "";
+	inner.dataset.scale = 1;
 	const grown = inner.querySelector("[data-grow]");  // the design's drawings may grow further
 	const w = inner.clientWidth, h = inner.clientHeight;
 	if (!w || !h) return;
@@ -861,6 +902,7 @@ export function fitTile(tile) {
 		if (grow < 1.03) return;
 		scale = grow;
 	}
+	scale = Math.min(scale, most);
 	for (let pass = 0; pass < 3; pass++) {  // a box of another size can wrap differently: check again
 		inner.style.width = w / scale + "px";
 		inner.style.height = h / scale + "px";
@@ -869,4 +911,5 @@ export function fitTile(tile) {
 		scale *= again;
 	}
 	inner.style.transform = `scale(${scale})`;
+	inner.dataset.scale = scale;
 }

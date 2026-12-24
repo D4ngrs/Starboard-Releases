@@ -5,6 +5,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 import hud_overlay
+import keybinds
 
 
 def test_require_electron_logs_and_fails(tmp_path, monkeypatch):
@@ -37,6 +38,28 @@ def test_pilot_seat_has_two_views():
 	assert camera.third_person
 	camera.press()
 	assert not camera.third_person
+
+
+def views_in(telemetry):
+	camera = hud_overlay.CameraView()
+	camera.observe(telemetry)
+	camera.press()
+	count = 1
+	while camera.third_person:
+		camera.press()
+		count += 1
+	return count
+
+
+def test_seats_with_a_station_have_one_outside_view():
+	# Turrets and bridge seats: one third-person view. Seats without a job (bed, bar, drop seat): two, like on foot
+	# (user and a friend's test, 2026-12-24).
+	assert views_in(PILOT) == 2
+	assert views_in(dict(SEATED, crew_role="ACTOR_CREW_ROLE_GUNNER")) == 2
+	assert views_in(dict(SEATED, crew_role="ACTOR_CREW_ROLE_CREW")) == 2
+	assert views_in(dict(SEATED, crew_role="ACTOR_CREW_ROLE_UNSPECIFIED", turret=True)) == 2
+	assert views_in(dict(SEATED, crew_role="ACTOR_CREW_ROLE_UNSPECIFIED")) == 3
+	assert views_in(ON_FOOT) == 3
 
 
 def test_third_person_survives_sitting_down():
@@ -106,7 +129,7 @@ def test_edge_tracker_ignores_auto_repeat():
 	tracker.key_down(0x41)
 	tracker.key_up(0x79)
 	tracker.key_down(0x79)
-	assert tracker.take() == [0x79, 0x79]
+	assert [vk for vk, held in tracker.take()] == [0x79, 0x79]
 	assert tracker.take() == []
 
 
@@ -309,16 +332,18 @@ def bare_overlay():
 	hud.manual_hidden = hud.camera_hidden = hud.game_hidden = False
 	hud.camera = hud_overlay.CameraView()
 	hud.server.posts_queued, hud.editing = 0, False
+	hud.keys, hud.keybinds = None, keybinds.clean(None)
 	return hud
 
 
 def test_keys_f9_toggles_by_hand_f4_is_the_camera_f10_edits():
-	key = hud_overlay.key_action
-	assert key(hud_overlay.VK_F9, game_foreground=True, in_game=True, editing=False) == "toggle"
-	assert key(hud_overlay.VK_F9, game_foreground=False, in_game=True, editing=False) is None  # tabbed out: not ours
-	assert key(hud_overlay.VK_F4, game_foreground=True, in_game=True, editing=False) == "camera"
-	assert key(hud_overlay.VK_F4, game_foreground=True, in_game=True, editing=True) is None
-	assert key(hud_overlay.VK_F10, game_foreground=False, in_game=False, editing=False) == "edit"
+	F4, F9, F10 = 0x73, 0x78, 0x79
+	key = lambda vk, **state: hud_overlay.key_action(keybinds.DEFAULTS, vk, {vk}, **state)
+	assert key(F9, game_foreground=True, in_game=True, editing=False) == "toggle"
+	assert key(F9, game_foreground=False, in_game=True, editing=False) is None  # tabbed out: not ours
+	assert key(F4, game_foreground=True, in_game=True, editing=False) == "camera"
+	assert key(F4, game_foreground=True, in_game=True, editing=True) is None
+	assert key(F10, game_foreground=False, in_game=False, editing=False) == "edit"
 
 
 def test_manual_off_survives_the_camera_and_the_game_state():
@@ -371,11 +396,11 @@ def test_f4_counts_as_a_tap_only():
 	assert tracker.take() == []  # not on the way down
 	now[0] = 0.15
 	tracker.key_up(0x73)
-	assert tracker.take() == [0x73]
+	assert tracker.take() == [(0x73, {0x73})]
 	tracker.key_down(0x73)
 	now[0] = 2.0
 	tracker.key_down(0x73)  # auto-repeat while held
 	tracker.key_up(0x73)
 	assert tracker.take() == []  # held: camera adjust, no view change
 	tracker.key_down(0x79)
-	assert tracker.take() == [0x79]  # other keys still count on the way down
+	assert tracker.take() == [(0x79, {0x79})]  # other keys still count on the way down

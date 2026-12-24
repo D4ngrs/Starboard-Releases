@@ -116,4 +116,80 @@ assert.ok(offeredOptions("health", tileOptions("health", { show: "low" })).some(
 	assert.deepEqual([at({}, 0), at({ done: 2 }, 1000), at({ done: 2 }, 17000)], [true, false, true]);
 	assert.deepEqual(wrap("one two three four five", 9, 2), ["one two", "three…"]);
 }
+// Performance: FPS as a plain number with its own limits, what is slowest, the network, video memory with its bar
+{
+	const performance = { fps: 71.6, frame_ms: 13.97, main_ms: 11.2, render_ms: 8.9, gpu_ms: 13.1, vram_used_mb: 9420, vram_budget_mb: 15200, ping_ms: 34.4, loss_percent: 0, in_bps: 312000, out_bps: 1240000,
+		server_fps: 28, server_max_ms: 48.2, hitches: 3, shard: "pub_euw1b" };
+	const texts = (tile, more, opts) => wide(tile, { performance: { ...performance, ...more } }, opts).cells.map(cell => [cell.value, cell.unit, cell.tone || null]);
+	assert.deepEqual(texts("performance"), [["72", "FPS", null], ["14.0", "FRAME MS", null], ["GPU", "SLOWEST", null]]);
+	assert.deepEqual(["main_ms", "render_ms"].map(key => texts("performance", { [key]: 20 })[2][0]), ["MAIN", "RENDER"]);
+	assert.equal(texts("performance", { gpu_ms: null })[2][0], "MAIN");
+	for (const tile of ["performance", "network", "vram"]) assert.ok(wide(tile, { performance }).cells.every(cell => cell.widest.length >= cell.value.length), tile);  // room for every usual value
+	assert.deepEqual([40, 20].map(fps => texts("performance", { fps })[0][2]), ["warn", "bad"]);
+	assert.equal(texts("performance", {}, { warn: 90 })[0][2], "warn");
+	assert.ok(wide("performance", { performance }).bar == null);  // no ring, no bar: FPS has no maximum
+	assert.deepEqual(texts("network"), [["34", "PING MS", null], ["0%", "LOSS", null], ["312", "DOWN KBIT", null], ["1.2", "UP MBIT", null]]);
+	assert.deepEqual([80, 150].map(ping_ms => texts("network", { ping_ms })[0][2]), ["warn", "bad"]);
+	assert.deepEqual([2, 6].map(loss_percent => texts("network", { loss_percent })[1][2]), ["warn", "bad"]);
+	assert.equal(wide("network", { performance: { ...performance, ping_ms: null, loss_percent: null, in_bps: null, out_bps: null } }).hidden, true);
+	const memory = wide("vram", { performance });
+	assert.deepEqual([memory.bar.toFixed(2), memory.cells[0].value, memory.cells[0].unit, memory.tone], ["0.62", "9.2", "OF 14.8 GB", null]);
+	assert.equal(texts("vram", {}, { unit: "pct" })[0][0], "62%");
+	assert.deepEqual([12800, 14500].map(vram_used_mb => wide("vram", { performance: { ...performance, vram_used_mb } }).tone), ["warn", "bad"]);
+	assert.deepEqual([wide("vram", { performance: { ...performance, vram_budget_mb: 0 } }).bar ?? null, wide("vram", { performance: { ...performance, vram_used_mb: null } }).hidden], [null, true]);
+	// Only when bad: comes with it, stays a while, so a value at its limit doesn't flicker
+	for (const [tile, bad] of [["performance", { fps: 30 }], ["network", { ping_ms: 200 }], ["vram", { vram_used_mb: 15000 }]]) {
+		const memory = {}, options = tileOptions(tile, { show: "bad", stay: 5 });
+		const at = (more, now) => wideModel(tile, { performance: { ...performance, ...more } }, { options, memory, now }).hidden;
+		assert.deepEqual([at({}, 0), at(bad, 1000), at({}, 5000), at({}, 6100)], [true, false, false, true], tile);
+		assert.equal(wide(tile, { performance: null }).hidden, true);
+		assert.equal(wide(tile, null, {}, { editing: true }).hidden, false);
+	}
+	// Server: what the info tile has too, each off until chosen
+	assert.deepEqual(texts("server").map(cell => cell[1]), ["SERVER FPS", "PING MS"]);
+	assert.deepEqual(texts("server", {}, { hitches: true, slowest: true }).slice(2), [["3", "HITCHES", null], ["48", "SLOWEST MS", null]]);
+	const only = wide("server", { performance }, { fps: false, ping: false, shard: true });
+	assert.deepEqual([only.title, only.hidden], ["PUB_EUW1B", false]);
+	assert.deepEqual(["performance", "network", "server", "vram"].map(tile => OVERLAY_TILES[tile].group), Array(4).fill("Performance"));
+}
+// Every value beside others says how much room it needs, and what the game doesn't send keeps its room: the text stays as large
+for (const tile of ["flight", "landing", "combat", "weapons", "range", "medical", "environment", "boost", "performance", "network", "vram"]) {
+	const { cells } = wide(tile, null, { show: "always" }, { editing: true });
+	assert.ok(cells.length && cells.every(cell => cell.widest && cell.widest.length >= cell.value.length), tile);
+}
+{
+	const flight = { speed: 100, altitude: 5200, radar_altitude: 380, climb: 0, g: 1 }, spare = more => (wide("flight", { ship: { name: "G" }, flight: { ...flight, ...more } }).spare || []).map(cell => cell.unit);
+	assert.deepEqual([spare({}), spare({ altitude: null, radar_altitude: null })], [[], ["ALT M", "GROUND M"]]);
+	const speeds = [980, 9999, 12345, 99999, 120000, 999999, 1234567, 204000000];
+	assert.deepEqual(speeds.map(speed => wide("flight", { ship: { name: "G" }, flight: { ...flight, speed } }).cells[0].value), ["980", "9999", "12.3K", "100K", "120K", "1.0M", "1.2M", "204M"]);
+	const left = more => wide("range", ship({ hydrogen_fuel: 0.9, quantum_fuel: 0.3, ...more })).spare.map(cell => cell.unit);
+	assert.deepEqual([left({}), left({ hydrogen_minutes: 74 })], [["TIME LEFT"], []]);
+}
+// Flight graph: one line for each value, the time as on the info tile, what isn't sent makes room
+{
+	const { graphSvg } = await import("../../src/web/overlay-graph.js");
+	const { TIMES, sampleGraph } = await import("../../src/web/graph.js");
+	const inShip = { ship: { name: "G" }, flight: { landed: false } }, data = sampleGraph(1e6);
+	const graph = (opts, more = {}, info = inShip) => wide("graph", info, opts, { graph: data, ...more });
+	const all = { speed: true, altitude: true, ground: true, high: true, average: true, grid: true, marks: true };
+	assert.deepEqual(OVERLAY_TILES.graph.options.find(option => option.key === "seconds").options.map(([key]) => Number(key)), TIMES.map(([seconds]) => seconds));
+	assert.deepEqual([graph({}).seconds, graph({}).lanes.map(lane => lane.id)], [30, ["speed"]]);
+	assert.deepEqual(graph(all).lanes.map(lane => lane.unit), ["SPEED M/S", "ALT M", "GROUND M"]);
+	const speed = data.samples.at(-1)[1];
+	assert.deepEqual([graph({}).lanes[0].value, graph({ unit: "kmh" }).lanes[0].value], [String(Math.round(speed)), String(Math.round(speed * 3.6))]);
+	const space = { ...data, samples: data.samples.map(([t, v]) => [t, v, null, null, 0, 1]) };
+	assert.deepEqual(graph(all, { graph: space }).lanes.map(lane => lane.id), ["speed"]);
+	assert.equal(graph({}, { graph: { ...data, now: data.now + 10 } }).lanes[0].value, "");  // the line moves on, the old value isn't "now"
+	assert.equal(graph({}, { graph: { ...data, now: data.now + 31 } }).empty, true);
+	assert.deepEqual([graph({}, {}, { ship: {} }).noShip, graph({}, { graph: null }).empty, graph({}, { graph: null, editing: true }).empty], [true, true, false]);
+	assert.deepEqual([{}, { landed: false }].map(opts => graph(opts, {}, { ...inShip, flight: { landed: true } }).hidden), [false, true]);
+	const font = { em: 1000, glyphs: Object.fromEntries([..."0123456789.-KMSPEDALTGROUNVX/H "].map(ch => [ch, ["M0 0h400v-700z", 560]])) };
+	for (const [width, height] of [[56, 43], [226, 43], [113, 142], [226, 142], [678, 426]]) for (const [seconds] of TIMES) for (const opts of [{}, all, { ...all, value: false, text: false }]) for (const letters of [null, font]) {
+		const html = graphSvg({ width, height, model: graph({ ...opts, seconds: String(seconds) }), font: letters });
+		assert.ok(!/NaN|undefined|Infinity|null/.test(html), `${width}x${height}: ${html.slice(0, 300)}`);
+		assert.ok(html.includes('class="line"'));
+		for (const [, d] of html.matchAll(/class="line" d="([^"]+)"/g)) for (const [, x, y] of d.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)) assert.ok(x >= 0 && x <= width && y >= 0 && y <= height, `${width}x${height} line at ${x} ${y}`);
+		for (const [, x, y] of html.matchAll(/(?:x="|translate\()(-?[\d.]+)(?:" y="| )(-?[\d.]+)/g)) assert.ok(x >= 0 && x <= width && y >= 0 && y <= height, `${width}x${height} text at ${x} ${y}`);
+	}
+}
 console.log("overlay tiles ok");

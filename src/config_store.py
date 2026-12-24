@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from src import app_paths
+from src import app_paths, keybinds
 
 CONFIG_PATH = app_paths.config_path()
 TRUE_WORDS = ("1", "true", "yes", "on")
@@ -14,6 +14,8 @@ DEFAULTS = {
 	"hud_visible_when_tabbed_out": True,
 	"phone_max_width": 600,
 	"screen_reading_vtol": False,
+	"history": True,  # src/history.py: keep flight values and events on this PC
+	"history_limit_mb": 200,
 	"screen_reading": False,  # src/scanner.py; off until the user has tried it in the game
 	# In-game overlay (spec 2026-12-20-overlay-rework-design.md): size, tint strength, visor slant in degrees, style.
 	"overlay_scale": 1.0,
@@ -95,9 +97,13 @@ def public_settings(config, env):
 		"phone_max_width": setting(config, "phone_max_width"),
 		"screen_reading": setting(config, "screen_reading"),
 		"screen_reading_vtol": setting(config, "screen_reading_vtol"),
+		"history": setting(config, "history"),
+		"history_limit_mb": setting(config, "history_limit_mb"),
 		"scan_areas": scan_areas(config),
 		"taught_symbols": sorted(taught_symbols(config)),
 		**{key: setting(config, key) for key in OVERLAY_SETTINGS},
+		"keys": keybinds.clean(config.get("overlay_keys")),
+		"default_keys": keybinds.DEFAULTS,
 		"lan_enabled": config.get("lan_enabled") is True,
 		"lan_env": env_true(env, "SC_LAN_ENABLED"),
 		"lan_active": False,

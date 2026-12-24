@@ -111,3 +111,38 @@ def test_look_logic():
 def test_scan_areas():
 	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "scan-areas.test.mjs")], capture_output=True, text=True, encoding="utf-8")
 	assert result.returncode == 0, result.stderr
+
+
+def test_graph_js():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "graph.test.mjs")], capture_output=True, text=True, encoding="utf-8")
+	assert result.returncode == 0, result.stderr
+
+
+def test_combo_js():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "combo.test.mjs")], capture_output=True, text=True, encoding="utf-8")
+	assert result.returncode == 0, result.stderr
+
+
+def test_way_js():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "way.test.mjs")], capture_output=True, text=True, encoding="utf-8")
+	assert result.returncode == 0, result.stderr
+
+
+def test_track_js():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "track.test.mjs")], capture_output=True, text=True, encoding="utf-8")
+	assert result.returncode == 0, result.stderr
+
+
+def test_activity_js():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "activity.test.mjs")], capture_output=True, text=True, encoding="utf-8")
+	assert result.returncode == 0, result.stderr
+
+
+def test_history_page_js():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "history.test.mjs")], capture_output=True, text=True, encoding="utf-8")
+	assert result.returncode == 0, result.stderr
+
+
+def test_map_js():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "map.test.mjs")], capture_output=True, text=True, encoding="utf-8")
+	assert result.returncode == 0, result.stderr

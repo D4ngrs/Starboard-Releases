@@ -1,6 +1,8 @@
 // Made-up ship values for edit mode: ship tiles show what they look like in a ship, so they can be sized
 // and placed while the player is on foot. Never shown outside edit mode.
 
+import { sampleGraph } from "./graph.js";
+
 const SAMPLE_SHIP = {
 	name: "Sample ship", manufacturer: null, health: 0.94, shield_level: 0.85, shield_faces: [1, 0.9, 0.72, 0.55],
 	hydrogen_fuel: 0.78, quantum_fuel: 0.62, warnings: [], type: "spaceship",
@@ -38,7 +40,7 @@ export function withSampleShip(info) {
 	if (info && info.ship && info.ship.name) return { info, sample: false };
 	return {
 		info: { you: {}, contract: null, ...(info || {}), ship: structuredClone(SAMPLE_SHIP), flight: structuredClone(SAMPLE_FLIGHT),
-			quantum: { ...SAMPLE_QUANTUM }, weapons: structuredClone(SAMPLE_WEAPONS) },
+			graph: sampleGraph(), quantum: { ...SAMPLE_QUANTUM }, weapons: structuredClone(SAMPLE_WEAPONS) },
 		sample: true,
 	};
 }

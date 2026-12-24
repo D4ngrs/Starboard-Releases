@@ -6,7 +6,7 @@ A free second screen and in-game overlay for Star Citizen on Windows. The setup 
 
 ![Starboard's Info page during the demo flight: ship, vitals, shields and warnings change live](media/demo.gif)
 
-**Four designs, nine colour themes.** The same page at the same moment, cut into five of the 36 combinations:
+**Four designs, nine colour themes:**
 
 ![One Info page in five slices: Glass, Hologram, Terminal, Clean and Hologram again, each in another colour](media/designs.png)
 
@@ -14,10 +14,21 @@ A free second screen and in-game overlay for Star Citizen on Windows. The setup 
 
 ![The Overlay page with panels placed on a preview of the screen](media/overlay.png)
 
+**See where you are** on the map, with your quantum jumps:
+
+![The Map page: the Stanton system with the last known place](media/map.png)
+
+**Look back** at your play sessions:
+
+![The History page: a session with its graph and events](media/history.png)
+
 All pictures show the app itself with its built-in demo playing. The game icons in them belong to Cloud Imperium; Starboard doesn't include them, it takes them from your own installation.
 
 ## What it does
 - Shows live information about you and your ship from the game's official telemetry interface, in four designs and nine colour themes.
+- Lets you arrange the info pages yourself, and combine several tiles into one.
+- Has a map of Stanton, Pyro and Nyx with the last place the game named.
+- Keeps a history of your play sessions on your PC, with graphs, kills, contracts, jumps and money.
 - Gives you button pages, on your PC or on a phone or tablet in your home network. Every action is one you press yourself.
 - Shows an overlay over the game that you arrange yourself. It starts and closes with the game.
 - Has a demo that plays a made-up flight, so you can look around without the game, and a short tour.
@@ -37,9 +48,11 @@ All pictures show the app itself with its built-in demo playing. The game icons 
 ## What Starboard reads
 - **The game's telemetry:** the game's official interface for tools like this one. Your telemetry passphrase is stored in Starboard's settings on your PC.
 - **Your screen:** when the features that need it are on, Starboard looks at the game's picture on your screen for the mining scan, the VTOL symbol and an open mobiGlas. These looks aren't saved. A picture is only saved when you take one yourself, for setting up the overlay or the scan areas.
-- **The game's log:** the first line of `Game.log` and of its older copies, to know how long you have played.
-- **The game's files:** icons, the HUD font and a few visor graphics are copied from your own installation during setup.
-- **Key presses:** while the overlay runs, Windows reports key presses to it, for its own keys (such as F9 and F10), the camera key and the AFK timer. They are not stored or sent.
+- **Your play sessions:** Starboard saves flight values (speed, height, climb, heading, G) and events such as take-off, landing, quantum travel, ship kills, contracts and balance changes on your PC, for graphs and lists. Player names are not saved. The History section shows them and can delete single sessions. You can switch this off, limit its size or delete everything in Settings, History.
+- **Where you were:** for the map, Starboard keeps the last places the game named on your PC.
+- **The game's log:** the first line of `Game.log` and of its older copies, to know how long you have played. While you play, also the new lines of `Game.log`, for your ship kills and your contracts. Names of other players in it are not used, and a bounty is only saved as "Bounty".
+- **The game's files:** icons, the HUD font, a few visor graphics and the places for the map are copied from your own installation during setup.
+- **Key presses:** while the overlay runs, Windows reports key presses to it, for its own keys (F9 and F10, you can change them in Settings), the camera key and the AFK timer. They are not stored or sent.
 
 Game files are only ever read, never changed. An action in the game only happens when you press its button.
 

@@ -1,5 +1,6 @@
 // Settings view: one card per section; every control saves as soon as it changes.
 import { api, el, onConnection, onTelemetry, settings, toast, updateDevice } from "./core.js";
+import { keyRows } from "./keys.js";
 import { DESIGNS, THEMES, applyDesign, applyTheme, currentDesign, currentTheme } from "./look.js";
 import { openLookWindow } from "./look-window.js";
 import { openScanAreas } from "./scan-areas.js";
@@ -124,7 +125,9 @@ function build() {
 	tour.addEventListener("click", () => document.dispatchEvent(new Event("starttour")));
 	head.append(el("h1", "page-title view-title", "Settings"), tour);
 	view.appendChild(head);
-	const grid = el("div", "settings-grid");
+	// Two columns with room, one below the other without (app.css). Each card stays in its column.
+	const grid = el("div", "settings-grid"), left = el("div", "settings-column"), right = el("div", "settings-column");
+	grid.append(left, right);
 
 	// 1. Game connection
 	const status = el("p", "setting-status", "");
@@ -194,28 +197,49 @@ function build() {
 	passField.append(passRow, envNote, hint);
 	const actions = el("div", "setting-actions");
 	actions.append(reconnect);
-	grid.appendChild(named("settings_game", section("Game connection", status, passField, actions)));
-	grid.appendChild(named("settings_look", section("Look",
+	left.appendChild(named("settings_game", section("Game connection", status, passField, actions)));
+	left.appendChild(named("settings_look", section("Look",
 		field("Design", design, "Shapes, fonts and gauges, only on this device. The in-game overlay keeps its own look."),
 		field("Colour theme", theme, "Only this device. The on, moving and alarm colours stay the same in every theme."),
 		field("Look window", float, "Stays open over every view, so you can switch and compare"),
 	)));
 
 	// 2. AFK timer
-	grid.appendChild(section("AFK timer",
+	right.appendChild(section("AFK timer",
 		field("Warn after (seconds)", number("afk_warning_seconds", 0, 900), "Idle time before the countdown shows. Only your keyboard and mouse count."),
 		field("Show in web app", toggle("afk_show_in_web")),
 	));
+
+	left.appendChild(named("settings_keys", section("Keys", ...keyRows(field))));
 
 	const areas = el("button", "", "Set areas");
 	areas.type = "button";
 	areas.id = "settings_scan_areas";
 	areas.addEventListener("click", openScanAreas);
-	grid.appendChild(section("Screen reading (experimental)",
-		field("Read scans and rocks", toggle("screen_reading"), "In mining and scanning mode, Starboard looks at the game's picture for what the telemetry doesn't send: the number of a scan and the rock's scan results. The picture isn't saved or sent. Shown by the tiles “Scan signature” and “Rock” and the overlay panel “Scan signature”."),
-		field("Read the VTOL symbol", toggle("screen_reading_vtol"), "For ships whose telemetry leaves VTOL out. Switch VTOL on once in a ship; from then on Starboard knows that ship has it."),
+	left.appendChild(section("Screen reading (experimental)",
+		field("Read scans and rocks", toggle("screen_reading"), "Reads a scan's number and the rock's results from the game's picture, for the tiles “Scan signature” and “Rock”. The picture isn't saved or sent."),
+		field("Read the VTOL symbol", toggle("screen_reading_vtol"), "For ships whose telemetry leaves VTOL out. Switch VTOL on once in each of them."),
 		field("Search areas", areas, "If something isn't found by itself, drag a frame where Starboard should look"),
 	));
+
+	const saved = el("p", "setting-status", "");
+	saved.id = "settings_history_state";
+	const wipe = el("button", "ghost danger", "Delete");
+	wipe.type = "button";
+	wipe.id = "settings_history_delete";
+	wipe.addEventListener("click", async () => {
+		if (!confirm("Delete everything saved from your play sessions? This can't be undone.")) return;
+		try {
+			showHistory(await api("/api/history", { method: "DELETE" }));
+		} catch (error) {
+			toast(error.message);
+		}
+	});
+	right.appendChild(named("settings_history", section("History", saved,
+		field("Save play sessions", toggle("history"), "Flight values and events, for graphs and lists. They stay on this PC, without player names."),
+		field("Use at most (MB)", number("history_limit_mb", 50, 5000), "When it's full, the oldest flight values are deleted. Events stay."),
+		field("Delete all saved sessions", wipe),
+	)));
 
 	// The in-game overlay's settings live in the Overlay tab (spec 2026-12-21-overlay-setup-tab-design.md, part 5).
 
@@ -228,14 +252,14 @@ function build() {
 	lanWall.id = "settings_lan_firewall";
 	lanWall.hidden = true;
 	lanBox.append(lanState, lanLink, lanWall);
-	grid.appendChild(named("settings_lan", section("Tablet and phone",
+	right.appendChild(named("settings_lan", section("Tablet and phone",
 		field("Access from tablet/phone", toggle("lan_enabled"), "Takes effect after the server restarts"),
 		lanBox,
 		field("Phone layout below (px)", number("phone_max_width", 360, 1200), "Screens narrower than this use the phone arrangement"),
 	)));
 
 	view.appendChild(grid);
-	initSetup(grid);
+	initSetup(left, right);
 }
 
 function fillLanLink() {
@@ -299,7 +323,24 @@ export function fill() {
 	$("settings_lan_state").textContent = lan;
 	fillLanLink();
 	fillFirewall();
+	fillHistory();
 	fillConnection();
+}
+
+/** What GET /api/history says, in words. */
+function showHistory({ on, available, error, sessions, since, size_mb: size }) {
+	const state = $("settings_history_state");
+	if (!state) return;
+	const count = `${sessions} ${sessions === 1 ? "session" : "sessions"}`;
+	const kept = sessions ? `${count} since ${new Date(since * 1000).toLocaleDateString()} · ${size || "under 0.1"} MB` : "Nothing saved yet";
+	state.textContent = error ? `Not saving: ${error}` : on ? kept : `Off · ${kept}`;
+	$("settings_history_delete").disabled = !available || !sessions;
+}
+
+async function fillHistory() {
+	try {
+		showHistory(await api("/api/history"));
+	} catch (error) { /* not reachable: the connection line says so */ }
 }
 
 function fillConnection() {

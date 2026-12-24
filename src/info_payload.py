@@ -163,7 +163,7 @@ def quantum_info(frame):
 
 def you_info(frame):
 	you = {"seat": None, "health": None, "oxygen": None, "hunger": None, "thirst": None, "body_temperature": None,
-		"location": None, "location_parent": None, "jurisdiction": None, "armistice": None, "crime_stat": None, "uec": None,
+		"location": None, "location_parent": None, "places": [], "jurisdiction": None, "armistice": None, "crime_stat": None, "uec": None,
 		"heart_rate": None, "gravity": None, "pressure": None, "intoxication": None,
 		"outside_temperature": None, "radiation": None, "breathable": None}
 	if not frame.HasField("actor"):
@@ -189,6 +189,7 @@ def you_info(frame):
 	if actor.state.HasField("location"):
 		location = actor.state.location
 		names = [name.display_name for name in location.hierarchy if name.display_name]
+		you["places"] = [[name.id, name.display_name] for name in location.hierarchy if name.display_name]  # outermost first
 		you["location"] = names[-1] if names else None
 		you["location_parent"] = names[-2] if len(names) > 1 else None
 		you["jurisdiction"] = location.jurisdiction.display_name if location.HasField("jurisdiction") else None

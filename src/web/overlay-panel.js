@@ -1,6 +1,6 @@
 // One overlay panel: the game's visor status panel with a ring gauge, a game icon and the value in the game's font.
 // overlay-logic.js decides what it shows (panelModel); this only draws it. Look values: overlay.css.
-import { compassMarks, compassShift, contentScale } from "./overlay-logic.js";
+import { compassMarks, compassShift, bestFit, cellRows, contentScale } from "./overlay-logic.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const R = 66, C = 2 * Math.PI * R;  // ring radius in its 152 viewBox
@@ -74,33 +74,44 @@ export function updatePanel(panel, model, iconUrl, font) {
 }
 
 const textWidth = host => Number(host.dataset.width) || 0;
-/** A ring panel's content in panel px: the ring (or its symbol) over the value. `up`: how far it moves up to be centred. */
-function ringNeed(panel) {
+const RING_W = 75, BESIDE = 12;
+/** A ring panel's content in panel px, the ways it can be arranged: the ring (or its symbol) over the value, or in a flat
+ * panel the value beside it. `up`: how far it moves up to be centred. */
+function ringNeeds(panel) {
 	const value = panel.querySelector(".ov-value"), has = name => panel.classList.contains(name);
 	const drawn = !has("hide-ring") || !has("no-icon") || Boolean(panel.querySelector(".ov-label").dataset.text);
-	if (!value.dataset.text) return { w: 84, h: 80, up: -20 };
-	if (!drawn) return { w: Math.max(50, textWidth(value)), h: 30, up: 35 };
-	return { w: Math.max(84, textWidth(value)), h: 105, up: 0 };
+	if (!value.dataset.text) return [{ w: 84, h: 80, up: -20 }];
+	if (!drawn) return [{ w: Math.max(50, textWidth(value)), h: 30, up: 35 }];
+	const room = Math.max(60, textWidth(value));
+	return [{ w: Math.max(84, textWidth(value)), h: 105, up: 0 }, { w: 84 + BESIDE + room, h: 80, up: -20, beside: room }];
 }
 
 /** The rows of a wide panel from top to bottom: their height, and the gap between them. */
 const ROWS = { compass: 42, title: 18, line: 15, main: 22, bar: 5, cells: 42, values: 24 };
-const GAP = 15, CELL_W = 76;
+const GAP = 15, CELL_GAP = 18, ROW_GAP = 14, ARROW = 17;
+const COMPASS = 150;  // px it needs at least, about 30 degrees; it always reaches from side to side
 
-function wideNeed(panel) {
-	const { rows, h } = panel.stack;
+/** A wide panel's content, the ways it can be arranged: its values in one row or several, and the main line's two
+ * texts beside or below each other. */
+function wideNeeds(panel) {
+	const { rows, h, side, spare, text } = panel.stack, has = name => panel.classList.contains(name);
 	const width = selector => Math.max(0, ...[...panel.querySelectorAll(selector)].map(textWidth));
-	const cells = [...panel.querySelectorAll(".ov-f-cell")];
-	const words = Math.max(width(".ov-w-title"), width(".ov-w-line"));
-	// Values that change all the time have a fixed width, or the text would keep changing its size.
-	let w = words;
-	if (rows.includes("main")) w = Math.max(w, panel.stack.side ? 200 : width(".ov-w-main"));
+	const margin = has("values") || has("centered") ? 0 : 32;
+	const words = Math.max(width(".ov-w-title"), width(".ov-w-line"), rows.includes("compass") ? COMPASS : 0);
+	const need = (w, height, more) => ({ w: Math.max(words, w) && Math.max(words, w) + margin, h: height, ...more });
 	if (rows.includes("cells")) {
-		const texts = cells.map(cell => Math.max(...[...cell.querySelectorAll(panel.classList.contains("no-text") ? ".ov-f-value" : ".ov-f-value, .ov-f-unit")].map(textWidth)));
-		w = Math.max(w, panel.classList.contains("values") ? texts.reduce((sum, one) => sum + one, 0) + 28 * (cells.length - 1) : Math.max(panel.stack.room, cells.length) * CELL_W);
+		const cells = [...panel.querySelectorAll(".ov-f-cell")], row = text ? ROWS.cells : ROWS.values;
+		const texts = cells.map(cell => Math.max(Number(cell.dataset.widest) || 0, ...[...cell.querySelectorAll(text ? ".ov-f-value, .ov-f-unit" : ".ov-f-value")].map(textWidth)));
+		// Values that may still come keep their room, but not a row of the panel while they are away.
+		return cellRows([...texts, ...spare], row, has("snug") ? CELL_GAP : 28, ROW_GAP).map(({ w, h: high, columns }) => ({
+			w: Math.max(words && words + margin, w), h: h - row + high, columns,
+			drawn: h - row + Math.ceil(cells.length / columns) * (row + ROW_GAP) - ROW_GAP }));
 	}
-	if (rows.includes("compass")) w = Math.max(w, 230);
-	return { w: w && !panel.classList.contains("values") && !panel.classList.contains("centered") ? w + 32 : w, h };
+	if (!rows.includes("main")) return [need(0, h)];
+	// Values that change all the time have a fixed width, or the text would keep changing its size.
+	const main = width(".ov-w-main");
+	if (!side) return [need(main, h)];
+	return [need(200, h), need(Math.max(main, width(".ov-w-side"), has("quantum") ? 165 : 0), h + ROWS.main + 8, { below: true })];
 }
 
 /** Give the panel a size: box { w, h } and its normal size, in panel px. */
@@ -116,21 +127,48 @@ export function shapePanel(panel, box, base) {
  * bars and the compass still reach from side to side. */
 function fitPanel(panel) {
 	if (!panel.box) return;
+	if (panel.redraw) return panel.redraw();  // overlay-graph.js
 	const ring = !panel.classList.contains("wide");
 	if (!ring && !panel.stack) return;  // nothing written yet
-	const need = ring ? ringNeed(panel) : wideNeed(panel);
-	if (!need.w || !need.h) return;
+	const needs = ring ? ringNeeds(panel) : wideNeeds(panel);
+	if (!needs[0].w || !needs[0].h) return;
+	const size = `${panel.box.w} ${panel.box.h} ${needs.length} ${panel.dataset.rows || ""}`;  // another size or content: arranged afresh
+	const best = bestFit(panel.box, panel.base, needs, ring, panel.arranged === size ? panel.way : null), need = needs[best];
+	Object.assign(panel, { arranged: size, way: best });
+	arrange(panel, need);
 	const scale = contentScale(panel.box, panel.base, need, ring) * (panel.contentSize || 1);
-	const key = `${scale.toFixed(3)} ${panel.box.w} ${panel.box.h} ${need.h} ${need.up || 0}`;
+	const key = `${scale.toFixed(3)} ${panel.box.w} ${panel.box.h} ${need.drawn || need.h} ${need.up || 0}`;
 	if (panel.dataset.fit === key) return;
 	panel.dataset.fit = key;
 	const body = panel.querySelector(".ov-body"), w = panel.box.w / scale, h = panel.box.h / scale;
 	body.style.zoom = scale;
 	body.style.width = ring ? "" : `${w}px`;
-	body.style.height = ring ? "" : `${need.h}px`;
+	const drawn = need.drawn || need.h;
+	body.style.height = ring ? "" : `${drawn}px`;
 	body.style.left = ring ? `${(w - panel.base.w) / 2}px` : "0";
 	// The ring's drawing sits a little high in its panel, over the lit base; with little room left it is centred.
-	body.style.top = ring ? `${(h - panel.base.h) / 2 - need.up + (need.up ? 0 : 1) * Math.max(0, Math.min(6, (panel.base.h - h) / 4))}px` : `${(h - need.h) / 2}px`;
+	body.style.top = ring ? `${(h - panel.base.h) / 2 - need.up + (need.up ? 0 : 1) * Math.max(0, Math.min(6, (panel.base.h - h) / 4))}px` : `${(h - drawn) / 2}px`;
+}
+
+/** Put the parts where the chosen arrangement wants them. */
+function arrange(panel, need) {
+	panel.toggleAttribute("data-beside", Boolean(need.beside));
+	panel.toggleAttribute("data-below", Boolean(need.below));
+	if (need.beside) {
+		panel.style.setProperty("--shift", `${(BESIDE + need.beside) / 2}px`);
+		panel.style.setProperty("--value-left", `${(103 + RING_W + BESIDE - need.beside) / 2}px`);
+		panel.style.setProperty("--value-w", `${need.beside}px`);
+	}
+	if (!need.columns) return;
+	const host = panel.querySelector(".ov-f-cells"), n = host.children.length, columns = Math.min(n, need.columns);
+	const key = `${n} ${columns}`;
+	if (host.dataset.columns === key) return;
+	host.dataset.columns = key;
+	host.classList.toggle("rows", columns < n);
+	host.style.setProperty("--cells", columns);
+	// In several rows each value spans two half columns, so a last row with fewer of them stands in the middle.
+	const last = n % columns;
+	[...host.children].forEach((cell, i) => { cell.style.gridColumn = columns < n ? last && i === n - last ? `${1 + columns - last} / span 2` : "span 2" : ""; });
 }
 
 /** Shield faces as arcs on the ring, thicker and coloured by their HP. */
@@ -150,6 +188,15 @@ function drawFaces(group, faces, levels) {
 		group.appendChild(path);
 	});
 }
+
+/** A text's width in panel px; about, without the font. */
+function measure(text, font, size) {
+	if (!font) return text.length * size * 0.56;
+	return [...text].reduce((sum, ch) => sum + (font.glyphs[ch] || font.glyphs["?"] || [0, 0])[1], 0) * size / font.em;
+}
+
+/** The room a cell always keeps: its longest usual value with its arrow, or its unit. */
+const cellRoom = (cell, font, unit = false) => Math.max(measure(cell.widest, font, VALUE_SIZE) + (cell.arrow ? ARROW : 0), unit ? measure(cell.widestUnit || cell.unit, font, UNIT_SIZE) : 0);
 
 /** Text in the game's HUD font, as SVG paths from its outlines ({em, glyphs: {char: [path, advance]}}). Without
  * the font (never extracted) the text is plain HTML in a fallback font. */
@@ -205,7 +252,7 @@ export function updateWidePanel(panel, model, font, text = true) {
 	const quantum = model.kind === "quantum", traveling = model.state === "traveling";
 	const level = model.empty ? "off" : model.status === "READY" ? "good" : model.status === "COOLDOWN" ? "warn" : "normal";
 	const is = (name, on) => on ? ` ${name}` : "";
-	panel.className = `ov-panel wide ${model.kind} level-${level}${is("values", model.values)}${is("centered", CENTERED.includes(model.kind))}${is("empty", model.empty)}${is("hidden", model.hidden)}${is("no-ship", model.noShip)}${is("warns", model.alert)}${is("no-text", !text)}`;
+	panel.className = `ov-panel wide ${model.kind} level-${level}${is("values", model.values)}${is("snug", model.cells && model.cells.length && model.cells.every(cell => cell.widest))}${is("centered", CENTERED.includes(model.kind))}${is("empty", model.empty)}${is("hidden", model.hidden)}${is("no-ship", model.noShip)}${is("warns", model.alert)}${is("no-text", !text)}`;
 	panel.dataset.tone = model.tone || "";
 	const title = !text && model.kind === "landing" && !model.tone ? "" : model.title || "";
 	const main = quantum ? traveling ? model.eta : model.status : model.main, side = quantum ? model.distance : model.side;
@@ -218,13 +265,13 @@ export function updateWidePanel(panel, model, font, text = true) {
 	drawLines(panel.querySelector('[data-row="lines"]'), lines, font);
 	const bar = panel.querySelector(".ov-w-bar span");
 	bar.style.width = `${Math.max(0, Math.min(1, model.bar || 0)) * 100}%`;
-	drawCells(panel.querySelector(".ov-f-cells"), cells, font);
+	drawCells(panel.querySelector(".ov-f-cells"), cells, font, text);
 	if (model.compass) updateCompass(panel, model.heading, font);
 
 	const rows = [["compass", model.compass], ["title", title], ["lines", lines.length], ["main", main || side], ["bar", model.bar != null], ["cells", cells.length]].filter(([, on]) => on).map(([name]) => name);
 	const height = { ...ROWS, lines: lines.length * ROWS.line + (lines.length - 1) * 5, cells: text ? ROWS.cells : ROWS.values };
 	const gap = quantum || CENTERED.includes(model.kind) ? 21 : GAP;
-	panel.stack = { rows, side: quantum || side, room: model.room || 0, h: rows.reduce((sum, name) => sum + height[name], 0) + gap * (rows.length - 1) };
+	panel.stack = { rows, side: quantum || side, text, spare: (model.spare || []).map(cell => cellRoom(cell, font, text)), h: rows.reduce((sum, name) => sum + height[name], 0) + gap * (rows.length - 1) };
 	if (rows.length === 2 && gap > GAP) panel.stack.h = Math.max(69, panel.stack.h);  // two lines alone don't grow too large
 	const key = rows.join();
 	if (panel.dataset.rows !== key) {
@@ -242,11 +289,11 @@ function drawLines(host, lines, font) {
 }
 
 /** Values side by side, each over its unit. */
-function drawCells(host, cells, font) {
+function drawCells(host, cells, font, text) {
 	const ids = cells.map(cell => cell.id).join();
 	if (host.dataset.ids !== ids) {
 		host.dataset.ids = ids;
-		host.style.setProperty("--cells", cells.length);
+		delete host.dataset.columns;
 		host.innerHTML = cells.map(cell => `<div class="ov-f-cell" data-cell="${cell.id}"><div class="ov-f-row"><svg class="ov-f-dir" viewBox="0 0 12 10" aria-hidden="true"><path d="M0 10L6 0L12 10Z"/></svg><div class="ov-f-value"></div></div><div class="ov-f-unit"></div></div>`).join("");
 	}
 	cells.forEach((cell, i) => {
@@ -254,6 +301,10 @@ function drawCells(host, cells, font) {
 		one.classList.toggle("blank", !cell.value);
 		one.dataset.dir = cell.dir || "";
 		one.dataset.tone = cell.tone || "";
+		if (cell.widest) {  // its room stays the same whatever it shows
+			one.dataset.widest = cellRoom(cell, font, text);
+			one.style.minWidth = `${one.dataset.widest}px`;
+		}
 		drawText(one.querySelector(".ov-f-value"), cell.value, font);
 		drawText(one.querySelector(".ov-f-unit"), cell.unit, font, UNIT_SIZE);
 	});

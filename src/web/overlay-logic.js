@@ -3,6 +3,7 @@
 import { degrees, hoursMinutes, lingers, MODELS, SAMPLES } from "./overlay-models.js";
 import { OVERLAY_TILES, tileOptions } from "./overlay-tiles.js";
 import { helmetLevel, pct } from "./tile-logic.js";
+import { EVENTS, sampleGraph } from "./graph.js";
 
 /** The visor's slant in degrees at a panel centre (x, y as screen fractions). Spec: the edge value runs from `top`
  * at the top edge to `bottom` at the bottom; it fades to level at the vertical centre line and mirrors on the right
@@ -111,20 +112,22 @@ export function panelZoom(scale, height) {
 /** One tile's own width and height, as parts of its normal size: 1 unless its corner was dragged. `size` was both at
  * once (2026-12-23, before width and height were free). */
 export const TILE_SHAPE = { w: [0.4, 3], h: [0.3, 3], step: 0.05 };
+/** The narrowest a tile may get, as a part of its normal width: a wide one down to a single value (56 panel px). */
+export const leastWidth = tile => Math.min(TILE_SHAPE.w[0], Number((56 / panelWidth(panelSlots(tile))).toFixed(2)));
 const within = (value, [least, most]) => Math.max(least, Math.min(most, value));
 export const tileShape = widget => ({
-	w: within(Number(widget.w ?? widget.size) || 1, TILE_SHAPE.w),
+	w: within(Number(widget.w ?? widget.size) || 1, [leastWidth(widget.tile), TILE_SHAPE.w[1]]),
 	h: within(Number(widget.h ?? widget.size) || 1, TILE_SHAPE.h),
 });
 
 /** The shape after the corner went from `from` to `to` (screen px from the panel's centre, which stays in place). */
-export function draggedShape(shape, from, to) {
+export function draggedShape(shape, from, to, least = TILE_SHAPE.w[0]) {
 	const along = (part, a, b) => {
 		const wanted = Math.abs(a) > 1 ? part * b / a : part;
 		return Math.round(wanted / TILE_SHAPE.step) * TILE_SHAPE.step;
 	};
 	return {
-		w: Number(within(along(shape.w, from.x, to.x), TILE_SHAPE.w).toFixed(2)),
+		w: Number(within(along(shape.w, from.x, to.x), [least, TILE_SHAPE.w[1]]).toFixed(2)),
 		h: Number(within(along(shape.h, from.y, to.y), TILE_SHAPE.h).toFixed(2)),
 	};
 }
@@ -136,6 +139,28 @@ export function contentScale(box, base, need, keep = false) {
 	const fits = Math.min(box.w * 0.92 / need.w, box.h * 0.84 / need.h);
 	const larger = Math.max(1, Math.min(box.w / base.w, box.h / base.h));
 	return keep ? Math.min(larger, fits) : Math.min(2 * larger, fits);
+}
+
+/** The arrangement of a panel's parts that lets them be largest. options: contents { w, h, ... } with the usual one first;
+ * another one must gain a tenth, and with `now` (the one in use, at the same panel size) so must every change, or the
+ * parts would jump about with the numbers. Returns the option's index. */
+export function bestFit(box, base, options, keep = false, now = null) {
+	const scales = options.map(need => contentScale(box, base, need, keep));
+	const start = options[now] ? now : 0;
+	return scales.reduce((best, scale, i) => scale > scales[best] * (best === start ? 1.1 : 1.001) ? i : best, start);
+}
+
+/** The ways to put values into rows: { w, h, columns }, all in one row first. rooms: each value's width; more than one
+ * row has columns of the same width. row: a row's height, gap and rowGap: between columns and rows. */
+export function cellRows(rooms, row, gap, rowGap) {
+	const n = rooms.length, widest = Math.max(...rooms);
+	const options = [{ w: rooms.reduce((sum, room) => sum + room, 0) + gap * (n - 1), h: row, columns: n }];
+	for (let columns = n - 1; columns > 0; columns--) {
+		const rows = Math.ceil(n / columns);
+		if (rows === Math.ceil(n / (columns + 1)) && columns + 1 < n) options.pop();  // the same rows, but narrower
+		options.push({ w: widest * columns + gap * (columns - 1), h: rows * row + (rows - 1) * rowGap, columns });
+	}
+	return options;
 }
 
 /** The in-game overlay tells the server its screen size again when the server has none (after a restart), at most
@@ -203,27 +228,55 @@ export function compassShift(heading, previous = null) {
 	return { deg, jump: previous == null || Math.abs(deg - previous) > 180 };
 }
 
-const short = value => value == null ? "" : Math.abs(value) >= 10000 ? `${(value / 1000).toFixed(1)}K` : String(Math.round(value));
+/** A whole number in at most five letters: 9999, 12.3K, 120K, 1.2M, 204M. */
+function short(value) {
+	if (value == null) return "";
+	const size = Math.abs(value), part = (by, letter) => `${(value / by).toFixed(size / by >= 99.95 ? 0 : 1)}${letter}`;
+	return size >= 999500 ? part(1e6, "M") : size >= 9999.5 ? part(1e3, "K") : String(Math.round(value));
+}
 
 function flightModel(base, info, editing, o) {
 	const live = base.noShip ? null : info.flight;
 	const flight = live || (editing ? FLIGHT_SAMPLE : null);
 	const { heading = null, speed, altitude, radar_altitude: ground, climb, g } = flight || {};
 	const dir = climb > 0.5 ? "up" : climb < -0.5 ? "down" : null, kmh = o.unit === "kmh";
-	// In space there is no height: what the game doesn't send makes room, and the text keeps its size (`room`: how many values may come).
+	// In space there is no height: what the game doesn't send makes room, but the text keeps its size (`spare`: values that may come).
 	const sent = { altitude: altitude != null, ground: ground != null, g: g != null };
 	const on = ["speed", "altitude", "ground", "climb", "g"].filter(id => o[id]);
+	const cells = [
+		{ id: "speed", value: short(speed == null ? null : kmh ? speed * 3.6 : speed), unit: kmh ? "KM/H" : "SPEED M/S", widest: "00.0K" },
+		{ id: "altitude", value: short(altitude), unit: "ALT M", widest: "00.0K" },
+		{ id: "ground", value: short(ground), unit: "GROUND M", widest: "00.0K" },
+		{ id: "climb", value: climb == null ? "" : short(Math.abs(climb)), unit: "CLIMB M/S", dir, arrow: true, widest: "000" },
+		{ id: "g", value: g == null ? "" : g.toFixed(1), unit: "G", widest: "-0.0" },
+	].filter(cell => on.includes(cell.id));
 	return {
-		...base, noShip: base.noShip && !flight, empty: !flight, room: on.length, heading: o.compass ? heading : null, compass: o.compass,
+		...base, noShip: base.noShip && !flight, empty: !flight, heading: o.compass ? heading : null, compass: o.compass,
 		hidden: Boolean(!o.landed && live && live.landed && !editing),
-		cells: [
-			{ id: "speed", value: short(speed == null ? null : kmh ? speed * 3.6 : speed), unit: kmh ? "KM/H" : "SPEED M/S" },
-			{ id: "altitude", value: short(altitude), unit: "ALT M" },
-			{ id: "ground", value: short(ground), unit: "GROUND M" },
-			{ id: "climb", value: climb == null ? "" : short(Math.abs(climb)), unit: "CLIMB M/S", dir },
-			{ id: "g", value: g == null ? "" : g.toFixed(1), unit: "G" },
-		].filter(cell => on.includes(cell.id) && (sent[cell.id] ?? true)),
+		cells: cells.filter(cell => sent[cell.id] ?? true), spare: cells.filter(cell => sent[cell.id] === false),
 	};
+}
+
+// ---- Flight graph ----
+
+const GRAPH_FRESH_S = 3;  // an older sample is not the value now
+let graphSample = null;
+/** What overlay-graph.js draws. data: graph-data.js. A value the game hasn't sent in that time (no height in space) makes room. */
+function graphModel(base, info, editing, o, data) {
+	const seconds = Number(o.seconds), has = one => one && one.now && one.samples.length && one.samples.at(-1)[0] >= one.now - seconds;
+	const live = !base.noShip && has(data) ? data : null, flight = info && info.flight;
+	const from = live || (editing ? graphSample || (graphSample = sampleGraph()) : null);
+	const hidden = Boolean(!o.landed && !base.noShip && flight && flight.landed && !editing);
+	if (!from) return { ...base, empty: true, hidden, lanes: [] };
+	const start = from.now - seconds, last = from.samples.at(-1), fresh = from.now - last[0] <= GRAPH_FRESH_S;
+	const speed = value => o.unit === "kmh" ? value * 3.6 : value, same = value => value;
+	const chosen = [["speed", 1, o.unit === "kmh" ? "KM/H" : "SPEED M/S", speed], ["altitude", 2, "ALT M", same], ["ground", 3, "GROUND M", same]].filter(([id]) => o[id]);
+	const sent = chosen.filter(([, at]) => from.samples.some(sample => sample[0] >= start && sample[at] != null));
+	const lanes = sent.map(([id, at, unit, turn]) => {
+		const say = value => value == null ? "" : short(turn(value));
+		return { id, at, unit, say, value: fresh ? say(last[at]) : "" };
+	});
+	return { ...base, noShip: false, hidden, empty: !lanes.length, lanes, seconds, show: o, data: { ...from, events: from.events.filter(([, kind]) => EVENTS[kind]) } };
 }
 
 // ---- Landing panel ----
@@ -241,9 +294,9 @@ function landingModel(base, info, editing, memory, now, o) {
 	if (memory.at != null && now - memory.at > 2000) Object.assign(memory, { shown: false, landedAt: null, fastSince: null });  // another page was shown meanwhile
 	memory.at = now;
 	const cells = (ground, sink, gear, tones = {}) => [
-		{ id: "ground", value: ground == null ? "" : short(ground), unit: "HEIGHT M", tone: tones.ground },
-		{ id: "sink", value: sink == null ? "" : num(Math.abs(sink), 1), unit: sink < -0.05 ? "CLIMB M/S" : "SINK M/S", tone: tones.sink },
-		{ id: "gear", value: gear ? GEAR_WORDS[gear][0] : "", unit: "GEAR", tone: tones.gear !== undefined ? tones.gear : gear ? GEAR_WORDS[gear][1] : null },
+		{ id: "ground", value: ground == null ? "" : short(ground), unit: "HEIGHT M", tone: tones.ground, widest: "0000" },
+		{ id: "sink", value: sink == null ? "" : num(Math.abs(sink), 1), unit: sink < -0.05 ? "CLIMB M/S" : "SINK M/S", tone: tones.sink, widest: "00.0", widestUnit: "CLIMB M/S" },
+		{ id: "gear", value: gear ? GEAR_WORDS[gear][0] : "", unit: "GEAR", tone: tones.gear !== undefined ? tones.gear : gear ? GEAR_WORDS[gear][1] : null, widest: "MOVING" },
 	].filter(cell => o[cell.id]);
 	const height = ground => o.bar ? Math.min(1, ground / o.below) : null;
 	const model = { ...base, title: "LANDING", tone: null, alert: false, bar: null };
@@ -350,7 +403,7 @@ function zoneModel(base, editing, memory, now, you, o) {
 const signed = value => `${value > 0 ? "+" : value < 0 ? "-" : ""}${Math.abs(value).toLocaleString("en-US")}`;
 const VALUES_SAMPLE = {
 	you: { uec: 1284500, uec_session: 12400, session_minutes: 95, food_minutes: 130, water_minutes: 38 },
-	performance: { server_fps: 28, ping_ms: 34, loss_percent: 0 },
+	performance: { server_fps: 28, ping_ms: 34, loss_percent: 0, hitches: 2, server_max_ms: 48, shard: "Shard" },
 };
 
 /** Balance, Time, Food and water left, Server. In edit mode missing values are samples. */
@@ -360,7 +413,7 @@ function valuesModel(tile, base, info, editing, memory, now, o) {
 	const cells = [];
 	const add = (id, value, unit, tone = null) => { if (o[id]) cells.push({ id, value, unit, tone }); };
 	const over = (value, warn, bad) => value == null ? null : value > bad ? "bad" : value > warn ? "warn" : null;
-	let shown = true;
+	let shown = true, title = "";
 	if (tile === "balance") {
 		const change = you("uec_session"), uec = you("uec");
 		if (o.show === "change") {
@@ -385,18 +438,23 @@ function valuesModel(tile, base, info, editing, memory, now, o) {
 		add("ping", ping == null ? "" : String(Math.round(ping)), "PING MS", over(ping, o.slow, o.slow * 2));
 		add("loss", loss == null ? "" : `${num(loss, loss && loss < 10 ? 1 : 0)}%`, "LOSS", over(loss, 1, 5));
 		if (o.show === "bad") shown = cells.some(cell => cell.tone);
+		const hitches = game("hitches"), slowest = game("server_max_ms");
+		add("hitches", hitches == null ? "" : String(hitches), "HITCHES");
+		add("slowest", slowest == null ? "" : String(Math.round(slowest)), "SLOWEST MS");
+		if (o.shard) title = (game("shard") || "").toUpperCase();
 	}
-	const empty = cells.every(cell => !cell.value);
-	return { ...base, values: true, cells, empty, hidden: (empty || !shown) && !editing };
+	const empty = !title && cells.every(cell => !cell.value);
+	return { ...base, values: true, title, cells, empty, hidden: (empty || !shown) && !editing };
 }
 
 /** What a wide panel shows: { title, lines, main, side, bar, cells, tone, alert, hidden }, each only when the tile has it.
  * `memory`: the caller's object per tile (the last destination name, the trip's start, how long to stay).
  * `o`: the tile's settings (overlay-tiles.js). In edit mode an empty or hidden panel shows sample values. */
-export function wideModel(tile, info, { editing = false, options = tileOptions(tile), memory = {}, now = Date.now() } = {}) {
+export function wideModel(tile, info, { editing = false, options = tileOptions(tile), memory = {}, now = Date.now(), graph = null } = {}) {
 	const o = options, ship = (info && info.ship) || {};
 	const base = { kind: tile, empty: false, noShip: false, hidden: false };
 	if (tile === "flight") return flightModel({ ...base, noShip: !ship.name }, info, editing, o);
+	if (tile === "graph") return graphModel({ ...base, noShip: !ship.name }, info, editing, o, graph);
 	if (tile === "landing") return landingModel({ ...base, noShip: !ship.name }, info, editing, memory, now, o);
 	if (tile === "zone") return zoneModel(base, editing, memory, now, info && info.you, o);
 	if (tile === "scan") return scanModel(base, info, editing, memory, now, o);

@@ -35,21 +35,28 @@ class EdgeTracker:
 		self.presses = []
 		self.lock = threading.Lock()
 
+	def listen_for(self, keys, tap_keys=()):
+		"""Other keys from now on. One that is held right now (just chosen in Settings) counts from its next press."""
+		with self.lock:
+			self.keys, self.tap_keys = set(keys), set(tap_keys)
+			self.down = self.held & self.keys
+			self.since, self.presses = {}, []
+
 	def key_down(self, vk):
 		with self.lock:
 			self.held.add(vk)
 			if vk in self.keys and vk not in self.down:
 				self.down.add(vk)
 				if vk in self.tap_keys:
-					self.since[vk] = self.clock()
+					self.since[vk] = self.clock(), frozenset(self.held)
 				else:
-					self.presses.append(vk)
+					self.presses.append((vk, frozenset(self.held)))
 
 	def key_up(self, vk):
 		with self.lock:
-			start = self.since.pop(vk, None)
+			start, held = self.since.pop(vk, (None, None))
 			if start is not None and vk in self.down and self.clock() - start < self.tap_seconds:
-				self.presses.append(vk)
+				self.presses.append((vk, held))
 			self.down.discard(vk)
 			self.held.discard(vk)
 
@@ -66,6 +73,7 @@ class EdgeTracker:
 			return bool(self.held)
 
 	def take(self):
+		"""The presses since the last call: (key, every key held when it went down)."""
 		with self.lock:
 			presses, self.presses = self.presses, []
 		return presses
@@ -186,6 +194,9 @@ if os.name == "nt":
 
 		def take(self):
 			return self.tracker.take()
+
+		def listen_for(self, keys, tap_keys=()):
+			self.tracker.listen_for(keys, tap_keys)
 
 		def any_held(self):
 			return self.tracker.any_held(user32.GetAsyncKeyState)

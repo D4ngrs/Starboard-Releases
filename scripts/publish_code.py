@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/D4ngrs/Starboard-Releases.git"
 AUTHOR = ("D4ngrs", "17515521+D4ngrs@users.noreply.github.com")
 EMAIL = re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z.]{2,}")
+PNG = b"\x89PNG\r\n\x1a\n"
 PUBLIC = {b"d4ngrs.starboard@gmail.com", AUTHOR[1].encode(), b"noreply@anthropic.com"}
 
 
@@ -24,11 +25,24 @@ def git(*args, cwd=ROOT):
 	return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True).stdout
 
 
+def readable(data):
+	"""A file without a PNG's compressed pixels, whose random bytes can look like an address; its text fields stay."""
+	if not data.startswith(PNG):
+		return data
+	kept, at = [], len(PNG)
+	while at + 12 <= len(data):
+		end = at + 12 + int.from_bytes(data[at:at + 4], "big")
+		if data[at + 4:at + 8] != b"IDAT":
+			kept.append(data[at:end])
+		at = end
+	return b"\n".join([*kept, data[at:]])
+
+
 def private_emails(folder):
 	found = []
 	for path in folder.rglob("*"):
 		if path.is_file() and ".git" not in path.relative_to(folder).parts and path.name != "package-lock.json":
-			found += [path.relative_to(folder).as_posix() for mail in EMAIL.findall(path.read_bytes()) if mail not in PUBLIC]
+			found += [path.relative_to(folder).as_posix() for mail in EMAIL.findall(readable(path.read_bytes())) if mail not in PUBLIC]
 	return sorted(set(found))
 
 

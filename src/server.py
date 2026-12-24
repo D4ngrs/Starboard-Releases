@@ -34,11 +34,15 @@ from src.info_pages import DEFAULT_INFO_LAYOUTS, INFO_GRID, info_page_for, info_
 from src.overlay_pages import OVERLAY_PREFIX, OVERLAY_TILES, default_overlay_layout, overlay_page_list, page_of
 from src.button_states import STATE_SOURCES, action_icon, frame_states
 from src.info_payload import BalanceTracker, ContractTracker, DamageTracker, DrainTracker, VitalsTracker, gauge_fraction, info_payload
-from src.game_log import PlayTime, game_logs
+from src.game_log import LogEvents, PlayTime, game_logs
+from src.history import Recorder, Store
+from src import star_map
+from src.activity import midnight
 from src.page_layouts import phone_layout, phone_pages_view, phone_view, save_tablet, tablet_layout
-from src.demo import Trackers, demo_afk, demo_frame, demo_scan
+from src.demo import Trackers, demo_afk, demo_frame, demo_history as fill_demo_history, demo_log, demo_scan
 from src.scanner import PAGES as SCAN_PAGES, PARTS as SCAN_PARTS, Scanner, scan_info, teach, try_out
 import src.config_store as config_store
+import src.keybinds as keybinds
 import src.screenshots as screenshots
 import src.game_assets as game_assets
 from src.client import (
@@ -57,6 +61,8 @@ lan_enabled = os.environ.get("SC_LAN_ENABLED", "").strip().lower() in ("1", "tru
 app_token = ""
 afk_timer = AfkTimer(time.monotonic())
 scanner = Scanner()
+recorder = Recorder()  # the history; run() gives it its file
+whereabouts = star_map.Whereabouts()  # the player on the star map; run() gives it its file
 screen_reading = {"scan": False, "vtol": False}  # the settings, read at the start and when they change
 vtol_unsent = False  # the ship flies, and the telemetry has no VTOL state
 vtol_ships = set()  # ships whose VTOL symbol was on once: only there a missing symbol means "off", not "has none"
@@ -116,6 +122,8 @@ latest = {
 	"breathable_atmosphere": None,
 	"locomotion": "",
 	"crew_role": "",
+	"turret": False,
+	"seat_name": "",
 	"frozen": False,
 	"demo": False,
 }
@@ -125,6 +133,7 @@ hud_control = {
 	"quit": False,  # set by POST {"quit": true}: the native HUD exits (it may run elevated)
 	"screenshot": False,  # set by the Overlay tab's Take picture; the HUD grabs the game and clears it
 	"pictures": 0,  # goes up with every picture that arrived, so the page knows when its own is there
+	"keys": keybinds.DEFAULTS,  # the keys the HUD listens for, from Settings
 	"camera_reset": False,  # the Overlay tab's "Reset to first person": the HUD resets its F4 tracking and clears it
 }
 # The Overlay tab's live status (server memory only): the HUD's last heartbeat, the overlay page's viewport (kept
@@ -132,6 +141,10 @@ hud_control = {
 # change, so the running overlay reloads within its 300 ms control poll.
 HUD_RUNNING_SECONDS = 3.0
 hud_last_seen = None
+# Until when a key is being chosen in Settings (the HUD ignores its keys meanwhile). It runs out by itself, so a page that
+# was closed in the middle can't leave the keys dead.
+CHOOSING_KEY_SECONDS = 12.0
+choosing_key_until = 0.0
 overlay_viewport = None
 overlay_version = 0
 
@@ -168,6 +181,7 @@ class HudControlRequest(BaseModel):
 	quit: bool | None = None
 	screenshot: bool | None = None
 	camera_reset: bool | None = None
+	choosing_key: bool | None = None
 
 
 class ViewportRequest(BaseModel):
@@ -208,6 +222,7 @@ async def lifespan(app):
 		scanner.stop()
 		task.cancel()
 		await asyncio.gather(task, return_exceptions=True)
+		recorder.close()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -403,6 +418,7 @@ drain_trackers = {}  # "food" / "water" -> DrainTracker, across frames
 contract_tracker = ContractTracker()  # the game sends contract details once per revision
 balance_tracker = BalanceTracker()  # the aUEC change of this play session; main() gives it its file
 play_time = PlayTime(lambda: game_logs(config_store.load_config().get("game_p4k")))  # time played, from the game's log (read only)
+log_events = LogEvents(play_time.find, time.time())  # ship kills and ended contracts, from the same log
 damage_tracker = DamageTracker()  # real hits, from shield and hull drops
 vitals_tracker = VitalsTracker()  # your own hits, bleeding, healing, downed, dead
 
@@ -412,11 +428,12 @@ last_game_state = None
 
 
 def log_game_state(payload):
-	"""Append each change of game state, menu flag, game mode, zone and vehicle (what the game sends is checked in game)."""
+	"""Append each change of game state, menu flag, game mode, zone, vehicle and seat (what the game sends is checked in game)."""
 	global last_game_state
 	you = payload["info"]["you"]
 	state = (payload["game"], payload["menu_open"], payload["game_mode"], you["armistice"], you["jurisdiction"],
-		payload["vehicle"], payload["vehicle_name"], payload["info"]["ship"]["type"], payload["info_page"])
+		payload["vehicle"], payload["vehicle_name"], payload["info"]["ship"]["type"], payload["info_page"],
+		payload["seat_name"], payload["crew_role"], payload["turret"])
 	if state == last_game_state:
 		return
 	last_game_state = state
@@ -424,17 +441,21 @@ def log_game_state(payload):
 		with GAME_STATE_LOG.open("a", encoding="utf-8") as log_file:
 			log_file.write(json.dumps({"t": time.strftime("%H:%M:%S"), "game": state[0], "menu_open": state[1], "game_mode": state[2],
 				"armistice": state[3], "jurisdiction": state[4], "location": you["location"],
-				"vehicle": state[5], "vehicle_name": state[6], "vehicle_type": state[7], "page": state[8]}) + "\n")
+				"vehicle": state[5], "vehicle_name": state[6], "vehicle_type": state[7], "page": state[8],
+				"seat": state[9], "crew_role": state[10], "turret": state[11]}) + "\n")
 	except OSError:
 		pass
+
+
+def in_turret(frame):
+	actor = frame.actor.state
+	return frame.HasField("turret") or actor.crew_role == types_pb2.ACTOR_CREW_ROLE_GUNNER or actor.operator_mode == types_pb2.ACTOR_OPERATOR_MODE_TURRET
 
 
 def at_the_stick(frame):
 	"""Whether the player may see the flight HUD: turrets have another one, without the VTOL symbol. The seat's name or role
 	doesn't say who flies (some co-pilots do, as "crew"): the game sends flight data only to who controls the ship."""
-	actor = frame.actor.state
-	turret = frame.HasField("turret") or actor.crew_role == types_pb2.ACTOR_CREW_ROLE_GUNNER or actor.operator_mode == types_pb2.ACTOR_OPERATOR_MODE_TURRET
-	return not turret and frame.HasField("vehicle") and frame.vehicle.state.HasField("flight")
+	return not in_turret(frame) and frame.HasField("vehicle") and frame.vehicle.state.HasField("flight")
 
 
 def read_vtol(ship, flight, states, flying=True):
@@ -574,6 +595,8 @@ def frame_payload(frame, demo=None):
 		"breathable_atmosphere": breathable_atmosphere,
 		"locomotion": locomotion,
 		"crew_role": crew_role,
+		"turret": in_turret(frame),
+		"seat_name": frame.actor.state.seat_name,
 		"states": states,
 		"page": page_for_player(locomotion, crew_role),
 		"info_page": info_page_for(locomotion, states.get("master_mode"), operator_mode, info["ship"]["type"]),
@@ -763,6 +786,15 @@ async def post_afk(request: Request, afk: AfkRequest):
 	return {"warning_seconds": warning}
 
 
+class KeyRequest(BaseModel):
+	model_config = ConfigDict(extra="forbid")
+	vk: int = Field(ge=1, le=254)
+	ctrl: bool = False
+	shift: bool = False
+	alt: bool = False
+	name: str = Field(min_length=1, max_length=20)
+
+
 class SettingsRequest(BaseModel):
 	model_config = ConfigDict(extra="forbid")
 	passphrase: str | None = None
@@ -789,6 +821,9 @@ class SettingsRequest(BaseModel):
 	overlay_wide_text: bool | None = None
 	screen_reading: bool | None = None
 	screen_reading_vtol: bool | None = None
+	history: bool | None = None
+	history_limit_mb: int | None = Field(default=None, ge=50, le=5000)
+	keys: dict[Literal["toggle", "edit", "camera"], KeyRequest | None] | None = None
 
 
 def read_screen_setting():
@@ -797,6 +832,13 @@ def read_screen_setting():
 	screen_reading.update(scan=settings["screen_reading"], vtol=settings["screen_reading_vtol"])
 	scanner.areas, scanner.taught = settings["scan_areas"], config_store.taught_symbols(config)
 	vtol_ships.update(config.get("vtol_ships") or ())
+	hud_control["keys"] = settings["keys"]
+
+
+def read_history_setting():
+	settings = config_store.public_settings(config_store.load_config(), os.environ)
+	recorder.switch(settings["history"])
+	recorder.limit(settings["history_limit_mb"])
 
 
 def settings_view():
@@ -816,14 +858,142 @@ async def get_settings(request: Request):
 @app.post("/api/settings")
 async def post_settings(request: Request, changes: SettingsRequest):
 	require_api_token(request)
-	values = changes.model_dump(exclude_none=True)
+	values = changes.model_dump(exclude_none=True, exclude={"keys"})
+	if changes.keys:
+		chosen = {action: bound.model_dump() if bound else None for action, bound in changes.keys.items()}  # None: no key
+		keys = {**config_store.public_settings(config_store.load_config(), os.environ)["keys"], **chosen}
+		problem = keybinds.problem(keys, chosen)
+		if problem:
+			raise HTTPException(status_code=400, detail=problem)
+		values["overlay_keys"] = keys
 	if any(key in values for key in (*config_store.OVERLAY_SETTINGS, "afk_show_in_hud")):
 		bump_overlay_version()
 	if "passphrase" in values:
 		values["passphrase"] = values["passphrase"].strip()
 	config_store.update_config(values)
 	read_screen_setting()
+	read_history_setting()
 	return settings_view()
+
+
+@app.get("/api/history")
+async def get_history(request: Request):
+	"""How much is saved, for Settings."""
+	require_api_token(request)
+	return await asyncio.to_thread(recorder.status)
+
+
+def history_store():
+	"""What the History page shows: the player's sessions, or the demo's."""
+	global demo_store
+	if not latest["demo"]:
+		return recorder.store
+	if not demo_store:
+		demo_store = Store(":memory:")
+		fill_demo_history(demo_store, time.time())
+	return demo_store
+
+
+@app.get("/api/history/page")
+async def get_history_page(request: Request, since: float = 0):
+	"""The sessions since then and what happened in them. demo: they are made up."""
+	require_api_token(request)
+	store = history_store()
+	shown = await asyncio.to_thread(store.page, since) if store else {"sessions": [], "events": []}
+	return {**shown, "demo": bool(latest["demo"]), "status": await asyncio.to_thread(recorder.status)}
+
+
+@app.get("/api/history/session/{key}")
+async def get_history_session(request: Request, key: int):
+	"""One session's flight values, for its graph."""
+	require_api_token(request)
+	store = history_store()
+	flight = await asyncio.to_thread(store.flight, key) if store else None
+	if not flight:
+		raise HTTPException(status_code=404, detail="This session isn't saved any more")
+	return flight
+
+
+@app.delete("/api/history/session/{key}")
+async def delete_history_session(request: Request, key: int):
+	require_api_token(request)
+	if latest["demo"]:
+		raise HTTPException(status_code=409, detail="The demo's sessions are made up: there is nothing to delete")
+	times = await asyncio.to_thread(recorder.delete, key)
+	if not times:
+		raise HTTPException(status_code=404, detail="This session isn't saved any more")
+	if times[1] > time.time() - 60:
+		log_events.since = time.time()  # it is still going on: what the log tells late belongs to it
+	return {"ok": True}
+
+
+@app.get("/api/graph")
+async def get_graph(request: Request):
+	"""The last half hour for the graphs; every message on the socket then brings the newest (latest["graph"])."""
+	require_api_token(request)
+	return (demo_recorder if latest["demo"] else recorder).recent.everything()
+
+
+@app.get("/api/activity")
+async def get_activity(request: Request):
+	"""Kills, contracts, jumps and money, for the Activity tile; latest["activity"] changes when there is something new."""
+	require_api_token(request)
+	return (demo_recorder if latest["demo"] else recorder).activity.everything(time.time())
+
+
+def follow_place(where):
+	info = latest["info"]
+	where.update(info["you"]["places"], info["quantum"], time.time(), latest["game"] == "GAME_STATE_IN_GAME" and not latest["frozen"])
+	latest["map"] = where.news()
+
+
+star_map_job = {"running": False, "error": None}
+
+
+def read_star_map(p4k):
+	"""Read the places' positions from the game's files: at setup, and once at a start when they aren't there yet."""
+	star_map_job.update(running=True, error=None)
+	try:
+		star_map.save(p4k, app_paths.assets_dir())
+	except Exception as error:  # the Map page says it; everything else works without
+		star_map_job["error"] = f"{type(error).__name__}: {error}"
+		print(f"No star map: {star_map_job['error']}")
+	finally:
+		star_map_job["running"] = False
+
+
+def star_map_at_start():
+	if star_map.load(app_paths.assets_dir()):
+		return
+	p4k = config_store.load_config().get("game_p4k")
+	if not p4k or not Path(p4k).is_file():  # not stored when the icons came from an old folder
+		p4k = next((found["p4k"] for found in game_assets.find_installs()), None)
+	if p4k:
+		star_map_job["running"] = True
+		threading.Thread(target=read_star_map, args=(p4k,), daemon=True).start()
+
+
+@app.get("/api/map")
+async def get_map(request: Request):
+	"""The star map's places, or why there are none yet. Where the player is comes with every message (latest["map"])."""
+	require_api_token(request)
+	places = await asyncio.to_thread(star_map.load, app_paths.assets_dir())
+	return {"places": places or [], "reading": star_map_job["running"], "error": star_map_job["error"]}
+
+
+@app.get("/api/map/route")
+async def get_map_route(request: Request):
+	"""The places visited today, in order."""
+	require_api_token(request)
+	return {"route": star_map.route((demo_whereabouts if latest["demo"] else whereabouts).stops, midnight(time.time()))}
+
+
+@app.delete("/api/history")
+async def delete_history(request: Request):
+	require_api_token(request)
+	log_events.since = time.time()
+	await asyncio.to_thread(recorder.clear)
+	return await asyncio.to_thread(recorder.status)
 
 
 # First-run setup (spec 2026-12-21-desktop-app-design.md, "First-run setup"): the game install, the extraction of the
@@ -862,6 +1032,7 @@ def run_extraction(p4k):
 		setup_job["progress"] = [done, total]
 	try:
 		setup_job["missing"] = game_assets.extract(p4k, app_paths.assets_dir(), progress)
+		read_star_map(p4k)
 	except Exception as error:  # shown in the setup row; the next try starts clean
 		setup_job["error"] = f"{type(error).__name__}: {error}"
 	finally:
@@ -939,6 +1110,9 @@ async def post_reconnect(request: Request):
 demo_task = None
 demo_started = 0.0
 before_demo = {}
+demo_recorder = Recorder()  # without a file: only what the graphs and the activity list show
+demo_whereabouts = star_map.Whereabouts()
+demo_store = None  # its History page, made when first looked at; only in memory
 last_frame_at = None  # when the real game last sent something
 
 
@@ -949,22 +1123,31 @@ class DemoRequest(BaseModel):
 async def play_demo():
 	trackers = Trackers()
 	trackers.prime(demo_started)
-	sequence = 0
+	demo_recorder.clear()
+	demo_whereabouts.open(None)
+	sequence, before = 0, 0.0
 	while True:
 		sequence += 1
-		latest.update(frame_payload(demo_frame(time.monotonic() - demo_started, sequence), trackers))
+		seconds = time.monotonic() - demo_started
+		latest.update(frame_payload(demo_frame(seconds, sequence), trackers))
 		latest.update({"frozen": False, "demo": True})
+		demo_recorder.happened([(time.time(), kind, text) for kind, text in demo_log(before, seconds)])
+		before = seconds
+		demo_recorder.frame(latest, time.time(), "Demo")
+		latest["graph"] = demo_recorder.recent.news()
+		latest["activity"] = demo_recorder.activity.news(time.time())
+		follow_place(demo_whereabouts)
 		await broadcast(latest)
 		await asyncio.sleep(0.05)
 
 
 def stop_demo():
 	"""Back to what was there before the demo. True when one was playing."""
-	global demo_task
+	global demo_task, demo_store
 	if not demo_task:
 		return False
 	demo_task.cancel()
-	demo_task = None
+	demo_task = demo_store = None
 	latest.clear()
 	latest.update(before_demo)
 	return True
@@ -1116,7 +1299,7 @@ async def reset_overlay_layout(request: Request):
 
 def control_view():
 	running = hud_last_seen is not None and time.monotonic() - hud_last_seen < HUD_RUNNING_SECONDS
-	return {**hud_control, "running": running, "viewport": overlay_viewport, "overlay_version": overlay_version}
+	return {**hud_control, "choosing_key": time.monotonic() < choosing_key_until, "running": running, "viewport": overlay_viewport, "overlay_version": overlay_version}
 
 
 @app.get("/api/hud/control")
@@ -1191,6 +1374,9 @@ async def post_hud_control(request: Request, control: HudControlRequest):
 		hud_control["screenshot"] = control.screenshot
 	if control.camera_reset is not None:
 		hud_control["camera_reset"] = control.camera_reset
+	if control.choosing_key is not None:
+		global choosing_key_until
+		choosing_key_until = time.monotonic() + CHOOSING_KEY_SECONDS if control.choosing_key else 0.0
 	return control_view()
 
 
@@ -1368,6 +1554,13 @@ async def stream_frames():
 		latest.update(frame_payload(frame))
 		log_game_state(latest)
 		latest["frozen"] = frozen
+		if mock_mode or play_time.looked:  # until then nobody knows which session goes on
+			if not mock_mode:
+				recorder.happened(log_events.take(time.time()))
+			recorder.frame(latest, time.time(), frame.actor.state.player_name if frame.HasField("actor") else "", play_time.found)
+			latest["graph"] = recorder.recent.news()
+			latest["activity"] = recorder.activity.news(time.time())
+			follow_place(whereabouts)
 		afk_timer.set_game_state(latest["game"], now)
 		scanner.want(scan_jobs(), latest["vehicle_name"])
 		await broadcast(latest)
@@ -1378,6 +1571,13 @@ def run(mock=False, port=8000):
 	mock_mode = mock
 	if not mock:
 		balance_tracker.load(app_paths.data_dir() / "session.json")
+		recorder.open(app_paths.history_path(), config_store.setting(config_store.load_config(), "history_limit_mb"))
+		read_history_setting()
+		recorder.remember(time.time())
+		whereabouts.open(app_paths.last_place_path())
+		latest["map"] = whereabouts.news()
+		star_map_at_start()
+		latest["activity"] = recorder.activity.news(time.time())
 	lan_enabled = config_store.env_true(os.environ, "SC_LAN_ENABLED") or config_store.load_config().get("lan_enabled") is True
 	load_app_token()
 	read_screen_setting()

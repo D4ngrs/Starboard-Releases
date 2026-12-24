@@ -145,7 +145,11 @@ async function showChangelog() {
 		list.append(head, notesList(notes));
 	}
 	const close = button("Close", "ghost", () => box.close());
-	const box = popup("popup-changelog", "What's new", [list], [close]);
+	const tour = button("Show the new things", "ghost", () => {
+		box.close();
+		document.dispatchEvent(new CustomEvent("starttour", { detail: "news" }));
+	});
+	const box = popup("popup-changelog", "What's new", [list], [tour, close]);
 }
 
 function drawUpdate() {
@@ -324,7 +328,7 @@ function drawSetup() {
 	ui.bar.hidden = !busy;
 	const [count, total] = status.progress || [0, 1];
 	ui.bar.firstChild.style.width = `${Math.round(100 * count / (total || 1))}%`;
-	let note = ok ? "Copied from your game. Extract again after a game patch." : "Copied from your own game files, about a hundred small pictures.";
+	let note = ok ? "Copied from your game. Extract again after a game patch." : "Copied from your own game files: about a hundred small pictures and the star map.";
 	if (!options.length) note = app ? "Game not found: choose its Data.p4k with Browse." : "Game not found: choose its folder in the Starboard window on your PC.";
 	if (ok && status.missing.length) note = `${status.missing.length} files weren't in this game version. The rest is ready.`;
 	if (status.error) note = `Didn't work: ${status.error}`;
@@ -499,11 +503,11 @@ export async function fillFirewall() {
 	box.append(allow);
 }
 
-/** Builds the cards into the Settings list. */
-export function initSetup(grid) {
-	if (app) grid.prepend(appCard());
-	grid.prepend(setupCard());
-	grid.append(aboutCard());
+/** Builds the cards into the Settings page's two columns. */
+export function initSetup(left, right) {
+	if (app) right.prepend(appCard());
+	left.prepend(setupCard());
+	right.append(aboutCard());
 	const legal = document.getElementById("home_legal"), lines = el("span", "");
 	lines.append(LEGAL, el("br", ""), TRADEMARKS);
 	legal.append(communityBadge(), lines);

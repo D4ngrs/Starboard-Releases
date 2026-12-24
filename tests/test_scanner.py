@@ -442,6 +442,8 @@ def test_who_flies_sees_the_flight_hud_whatever_the_seat():
 	assert not server.at_the_stick(frame(t.ACTOR_CREW_ROLE_PILOT, t.ACTOR_OPERATOR_MODE_TURRET))
 	assert not server.at_the_stick(frame(t.ACTOR_CREW_ROLE_GUNNER, guns))
 	assert not server.at_the_stick(frame(t.ACTOR_CREW_ROLE_CREW, guns, turret=True))
+	assert server.in_turret(frame(t.ACTOR_CREW_ROLE_CREW, guns, turret=True))
+	assert not server.in_turret(frame(t.ACTOR_CREW_ROLE_CREW, flight))
 
 
 def test_areas_are_saved_and_cleared(monkeypatch, tmp_path):

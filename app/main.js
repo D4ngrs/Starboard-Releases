@@ -8,7 +8,7 @@
 // the HUD in the installed app.
 const fs = require("node:fs");
 const path = require("node:path");
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, shell } = require("electron");
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, shell, screen } = require("electron");
 
 if (process.argv.includes("--overlay")) {
 	const overlay = app.isPackaged
@@ -331,8 +331,10 @@ function runApp() {
 		}
 		app.on("second-instance", secondInstance);
 
+		// The whole Home page fits, with its setup bar and the note at the bottom; on a small screen as much as there is.
+		const room = screen.getPrimaryDisplay().workAreaSize;
 		win = new BrowserWindow({
-			width: 1280, height: 800, title: "Starboard", backgroundColor: "#080b0f", autoHideMenuBar: true,
+			width: Math.min(1280, room.width), height: Math.min(970, room.height), title: "Starboard", backgroundColor: "#080b0f", autoHideMenuBar: true,
 			// No Windows title bar: the web app's top bar is it, with the system buttons drawn over its right end in
 			// the page's background colour (--bg in src/web/theme.css); 43 px: the top bar's 44 px in the app (.in-app) less its bottom line, which so runs under the buttons too.
 			titleBarStyle: "hidden", titleBarOverlay: { color: "#080b0f", symbolColor: "#a0adb7", height: 43 },

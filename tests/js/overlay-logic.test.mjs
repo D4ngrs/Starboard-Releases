@@ -167,7 +167,7 @@ assert.equal(editingNow(false, false), false);
 	assert.deepEqual([m.heading, m.cells[3].dir, m.empty], [290, "down", false]);
 	assert.deepEqual([flight({ climb: 0.2 }).cells[1].dir, flight({ climb: 12 }).cells[1].dir], [null, "up"]);
 	// Long numbers stay short; what the game doesn't send is empty, never an old or made-up number
-	assert.deepEqual(texts(flight({ heading: 0, speed: 0, altitude: 123456, climb: 0, g: null })), ["0", "123.5K", "0"]);
+	assert.deepEqual(texts(flight({ heading: 0, speed: 0, altitude: 123456, climb: 0, g: null })), ["0", "123K", "0"]);
 	assert.deepEqual(flight({ speed: 5, altitude: null }).cells.map(cell => cell.id), ["speed", "climb"]);  // in space no heights
 	// Not in a ship: no numbers; edit mode shows samples
 	m = wideModel("flight", { ship: {}, flight: null });
@@ -317,4 +317,33 @@ assert.equal(editingNow(false, false), false);
 	assert.equal(contentScale(wide, wide, text), 2);
 	assert.ok(contentScale({ w: 349, h: 60 }, wide, text) > 1);  // a flat panel still has room for text of normal size
 	assert.ok(contentScale({ w: 140, h: 142 }, wide, text) < 1);
+	// Wide tiles get as narrow as one value, the ring panels as before.
+	const { leastWidth } = await import("../../src/web/overlay-logic.js");
+	assert.equal(leastWidth("performance"), 0.16);
+	assert.equal(leastWidth("health"), 0.4);
+	assert.equal(tileShape({ tile: "performance", w: 0.1 }).w, 0.16);
+	assert.equal(draggedShape(one, from, { x: 5, y: 70 }, leastWidth("performance")).w, 0.16);
+}
+
+// The parts of a panel are boxes: side by side while that is largest, in rows when the panel is narrow.
+{
+	const { bestFit, cellRows } = await import("../../src/web/overlay-logic.js");
+	const base = { w: 349, h: 142 }, columns = (rooms, w, h, now) => {
+		const options = cellRows(rooms, 42, 18, 14);
+		return options[bestFit({ w, h }, base, options, false, now)].columns;
+	};
+	assert.deepEqual(cellRows([50, 60], 42, 18, 14), [{ w: 128, h: 42, columns: 2 }, { w: 60, h: 98, columns: 1 }]);
+	assert.deepEqual(cellRows([50, 50, 50, 50, 50], 42, 18, 14).map(o => o.columns), [5, 3, 2, 1]);  // 4 + 1 is wider than 3 + 2, not lower
+	assert.equal(columns([50, 60], 349, 142), 2);
+	assert.equal(columns([50, 60], 140, 250), 1);  // the user's narrow panel
+	assert.equal(columns([50, 60, 60, 50], 349, 142), 4);
+	assert.equal(columns([50, 60, 60, 50], 160, 160), 2);
+	assert.equal(columns([50, 60, 60, 50], 60, 300), 1);
+	assert.equal(columns([50], 60, 300), 1);
+	// In use already: a small gain is no reason to move.
+	const options = [{ w: 100, h: 40 }, { w: 84, h: 40 }], narrow = { w: 90, h: 142 };
+	assert.equal(bestFit(narrow, base, options), 1);
+	assert.equal(bestFit(narrow, base, options, false, 1), 1);
+	assert.equal(bestFit(narrow, base, [{ w: 92, h: 40 }, { w: 88, h: 40 }], false, 1), 1);
+	assert.equal(bestFit(narrow, base, [{ w: 92, h: 40 }, { w: 88, h: 40 }]), 0);
 }

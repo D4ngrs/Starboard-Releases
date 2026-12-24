@@ -140,7 +140,21 @@ html, body { margin: 0; background: transparent; overflow: hidden; width: 100vw;
 .ov-f-dir { width: 12px; height: 10px; fill: var(--c); display: none; } [data-dir="up"] .ov-f-dir, [data-dir="down"] .ov-f-dir { display: block; } [data-dir="down"] .ov-f-dir { transform: rotate(180deg); }
 .ov-f-cell.blank, .ov-panel.flight.empty .ov-f-cells, .no-heading .ov-f-compass, .no-heading .ov-f-marker { visibility: hidden; }
 .no-text .ov-f-unit { display: none; }
-.ov-panel.values .ov-f-cells { margin: 0; grid-template-columns: repeat(var(--cells), auto); justify-content: space-evenly; }
+.ov-panel:is(.values, .snug) .ov-f-cells { margin: 0; grid-template-columns: repeat(var(--cells), auto); justify-content: space-evenly; }
+/* Narrow panels: the values in several rows, the main line's texts below each other. Flat ring panels: the value beside. */
+.ov-panel.wide .ov-f-cells.rows { grid-template-columns: repeat(calc(var(--cells) * 2), 1fr); row-gap: 14px; }
+.ov-panel[data-below] [data-row="main"] { height: 52px; flex-direction: column; justify-content: space-between; }
+.ov-panel[data-beside] :is(.ov-ring, .ov-icon, .ov-label, .ov-noship) { translate: calc(-1 * var(--shift)) 0; }
+.ov-panel[data-beside] .ov-value { left: var(--value-left); right: auto; top: 39px; width: var(--value-w); }
+
+/* Flight graph (overlay-graph.js): thin lines, no box. */
+.ov-graph { position: absolute; inset: 0; } .ov-graph path { vector-effect: non-scaling-stroke; }
+.ov-graph .line { fill: none; stroke: var(--c); stroke-width: 1.75px; stroke-linejoin: round; filter: drop-shadow(0 0 2px rgba(165, 186, 242, .6)); }
+.ov-graph .grid { fill: none; stroke: rgba(165, 186, 242, .22); stroke-width: 1px; }
+.ov-graph .mark { fill: none; stroke: #eef4fb; stroke-opacity: .5; stroke-width: 1px; }
+.ov-graph .average { fill: none; stroke: #eef4fb; stroke-opacity: .6; stroke-width: 1px; stroke-dasharray: 5 4; }
+.ov-graph :is(.value, .unit, .note) { fill: #eef4fb; fill-rule: evenodd; font-family: "Bahnschrift", "Segoe UI", sans-serif; }
+.ov-graph .value { fill: var(--c); } .ov-graph :is(.unit, .note) { opacity: .8; }
 
 /* A tone colours the title and what matters; the other values keep the normal colour. A warning's title blinks. */
 [data-tone="good"] { --c: #8fe0a8 !important; } [data-tone="warn"] { --c: #f3c25b !important; } [data-tone="bad"] { --c: #ff6b5e !important; }

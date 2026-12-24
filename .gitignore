@@ -29,6 +29,8 @@ packaging/node_modules/
 # Kept on the development PC only: the user's layouts, the game's SDK, old designs and plans
 /layouts.json
 /session.json
+/last-place.json
+/history*.db*
 /starcitizen-sdk-*/
 /docs/mockups/
 /docs/superpowers/

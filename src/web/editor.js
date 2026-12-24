@@ -2,22 +2,30 @@
 // Phones have pages of their own: edited on the phone itself, or on a PC or tablet with the switch Tablet | Phone.
 import { GRID, api, el, iconUrl, isPhone, toast } from "./core.js";
 import {
-	B, adoptLayout, allScreens, applyPanelSize, currentPage, deviceCols, followPlayer, neededCols, normalizeWidget, render, setDevice,
-	showScreen, stateSuppliesIcons, useScreens, widgetIconName, widgetSource,
+	B, adoptLayout, allScreens, applyPanelSize, currentPage, deviceCols, followPlayer, neededCols, normalizeWidget, render, setDevice, setSurface,
+	showScreen, stateSuppliesIcons, useScreens, widgetIconName, widgetSource, drawTile,
 } from "./buttons.js";
 import { safetyTaps } from "./safety.js";
-import { TILES, TILE_GROUPS, fitTile } from "./tiles.js";
+import { TILES, TILE_GROUPS, labelOf, usualSize } from "./tiles.js";
+import { COMBO, EMPTY_NAME, MOST, fill, isCombo, kept, moveInner, put, resizeInner, resizeShell, shrinkBack, takeOut, tilesOf, toShell, unitSize, withSize } from "./combo.js";
+import { PERIODS, periodOf, setPeriod } from "./activity.js";
+import { TIMES, VALUES, amount, graphOptions, setGraph, toggleValue } from "./graph.js";
 import { freeSpace, guides, sizeMatches, snapPosition, snapSpan } from "./snap.js";
-import { AUTO_MODES, applyParts, partValue, setPart } from "./tile-text.js";
+import { NEW_TILES, newFirst } from "./tour-logic.js";
+import { AUTO_MODES, partValue, setPart } from "./tile-text.js";
 import { inBox, moveGroup } from "./group.js";
+import { track } from "./track.js";
+import { makeWay } from "./way.js";
 
 const SIZES = { S: [3, 3], M: [4, 4], L: [6, 6], Wide: [8, 4] };
 const UNDO_LIMIT = 50;
 const INFO_GROUP = "Info tiles";
 const ICON_GRID_LIMIT = 60;
+const HOLD_MS = 400;  // a dragged tile held still over another for this long: the "Combine" field comes up
 
 const E = {
 	selected: null,
+	inner: null,  // in a selected custom tile: the number of the tile inside that is picked
 	marked: new Set(),  // tiles marked with Shift (click or box): moved and deleted together
 	drag: null,
 	undo: [],
@@ -157,10 +165,6 @@ function findRoom(widget) {
 	return null;
 }
 
-function overlapping(a, b) {
-	return a.col < b.col + b.colspan && b.col < a.col + a.colspan && a.row < b.row + b.rowspan && b.row < a.row + a.rowspan;
-}
-
 function readingOrder(a, b) {
 	return a.row - b.row || a.col - b.col;
 }
@@ -172,33 +176,13 @@ function restoreHome(home) {
 	}
 }
 
-// Phone home screen (One UI) style: over empty cells the button just moves; over another button it
-// takes that button's slot and the buttons between shift one slot toward the gap it left.
+/** Put a dragged tile at col, row; the others make way (way.js), always seen from where they were before the drag. */
 function arrangeAround(widget, col, row, drag) {
-	const home = drag.home;
-	restoreHome(home);
-	if (!blocked(widget, col, row, widget.colspan, widget.rowspan)) {
-		widget.col = col;
-		widget.row = row;
-		return true;
-	}
-	const centerCol = col + widget.colspan / 2;
-	const centerRow = row + widget.rowspan / 2;
-	const target = B.layout.widgets.find(other => other !== widget &&
-		centerCol >= other.col && centerCol < other.col + other.colspan &&
-		centerRow >= other.row && centerRow < other.row + other.rowspan);
-	if (!target) return false;
-	const order = [...B.layout.widgets].sort((a, b) => readingOrder(home.get(a), home.get(b)));
-	const slots = order.map(item => ({ ...home.get(item) }));
-	const from = order.indexOf(widget);
-	const to = order.indexOf(target);
-	order.splice(from, 1);
-	order.splice(to, 0, widget);
-	order.forEach((item, index) => { item.col = slots[index].col; item.row = slots[index].row; });
-	const widgets = B.layout.widgets;
-	if (widgets.some((a, i) => widgets.some((b, j) => j > i && overlapping(a, b)))) return false;
-	if (widgets.some(item => item.col + item.colspan - 1 > lastCol() || item.row + item.rowspan - 1 > lastRow())) return false;
-	return true;
+	restoreHome(drag.home);
+	const widgets = B.layout.widgets, grid = unitGrid();
+	const places = makeWay(widgets, widgets.indexOf(widget), col, row, { start: grid ? grid.start : 1, step: grid ? grid.step : 1, gap: grid ? grid.gap : 0, lastCol: lastCol(), lastRow: lastRow() });
+	if (places) places.forEach((place, i) => { widgets[i].col = place.col; widgets[i].row = place.row; });
+	return Boolean(places);
 }
 
 function placeAll() {
@@ -274,18 +258,16 @@ function cellAt(event) {
 }
 
 function startMove(event) {
-	if (event.button !== 0 || event.target.classList.contains("resize")) return;
+	if (event.button !== 0 || E.drag || event.target.classList.contains("resize")) return;
 	const element = event.currentTarget;
 	const widget = B.layout.widgets.find(item => item.id === element.dataset.id);
 	if (!widget) return;
 	event.preventDefault();
+	if (widget === E.selected && E.inner !== null && !event.shiftKey && innerAt(event, widget) === E.inner) return startInner(event, "move");
 	const home = new Map(B.layout.widgets.map(item => [item, { col: item.col, row: item.row }]));
 	const group = E.marked.has(widget) && E.marked.size > 1 ? markedWidgets() : null;
 	E.drag = { mode: "move", widget, element, group, startX: event.clientX, startY: event.clientY, col: widget.col, row: widget.row, home, moved: false, before: snapshot() };
-	element.setPointerCapture(event.pointerId);
-	element.addEventListener("pointermove", onMove);
-	element.addEventListener("pointerup", stopDrag);
-	element.addEventListener("pointercancel", stopDrag);
+	track(event, element, onMove, stopDrag);
 }
 
 function onMove(event) {
@@ -299,6 +281,7 @@ function onMove(event) {
 	}
 	if (drag.group) return moveMarked(event, drag);
 	const widget = drag.widget;
+	if (widget.kind === "info" && holdOver(event, drag)) return;
 	const cell = GRID * B.scale;
 	const grid = unitGrid();
 	const maxCol = Math.max(1, lastCol() - widget.colspan + 1);
@@ -330,14 +313,12 @@ function onMove(event) {
 function startResize(event) {
 	event.stopPropagation();
 	event.preventDefault();
+	if (E.drag) return;
 	const element = event.currentTarget.parentElement;
 	const widget = B.layout.widgets.find(item => item.id === element.dataset.id);
-	E.drag = { mode: "resize", widget, element, startX: event.clientX, startY: event.clientY, colspan: widget.colspan, rowspan: widget.rowspan, moved: true, before: snapshot() };
+	E.drag = { mode: "resize", widget, element, startX: event.clientX, startY: event.clientY, colspan: widget.colspan, rowspan: widget.rowspan, tiles: widget.tiles, moved: true, before: snapshot() };
 	closePopover();
-	element.setPointerCapture(event.pointerId);
-	element.addEventListener("pointermove", onResize);
-	element.addEventListener("pointerup", stopDrag);
-	element.addEventListener("pointercancel", stopDrag);
+	track(event, element, onResize, stopDrag);
 }
 
 function onResize(event) {
@@ -368,13 +349,24 @@ function onResize(event) {
 		colspan = Math.max(2, Math.min(maxColspan, drag.colspan + dx));
 		rowspan = Math.max(1, Math.min(maxRowspan, drag.rowspan + dy));
 	}
+	let tiles = null;
+	if (isCombo(widget)) {  // what is in a shell is pushed, then sized with it, down to the smallest a tile can be: each way by itself
+		const from = { w: drag.colspan, h: drag.rowspan }, step = grid ? grid.step : 1;
+		while (colspan < drag.colspan && !resizeShell(drag.tiles, from, { w: colspan, h: from.h })) colspan += step;
+		while (rowspan < drag.rowspan && !resizeShell(drag.tiles, from, { w: from.w, h: rowspan })) rowspan += step;
+		while (!(tiles = resizeShell(drag.tiles, from, { w: colspan, h: rowspan }))) {  // each way fits, but not both
+			if (rowspan < drag.rowspan) rowspan += step;
+			else colspan += step;
+		}
+	}
 	if (blocked(widget, widget.col, widget.row, colspan, rowspan)) return;
+	if (tiles) widget.tiles = tiles;
+	if (colspan !== widget.colspan || rowspan !== widget.rowspan) delete widget.own;  // sized by hand: nothing to go back to
 	widget.colspan = colspan;
 	widget.rowspan = rowspan;
 	drag.element.style.width = colspan * GRID + "px";
 	drag.element.style.height = rowspan * GRID + "px";
-	if (widget.kind === "info") applyParts(drag.element, widget, TILES[widget.tile]);
-	fitTile(drag.element);
+	drawTile(drag.element, widget);
 	applyPanelSize();
 	if (grid) drawGuides(widget, label);
 }
@@ -382,18 +374,24 @@ function onResize(event) {
 function stopDrag(event) {
 	const drag = E.drag;
 	E.drag = null;
-	const element = event.currentTarget;
-	element.classList.remove("dragging");
-	element.removeEventListener("pointermove", onMove);
-	element.removeEventListener("pointermove", onResize);
-	element.removeEventListener("pointerup", stopDrag);
-	element.removeEventListener("pointercancel", stopDrag);
 	clearGuides();
 	if (!drag) return;
+	const element = drag.element;
+	element.classList.remove("dragging");
+	offerCombine(drag, null);
+	element.classList.remove("over-tile");
+	if (drag.into) {
+		showInto(null);
+		if (event.type === "pointerup" && combineTiles(drag.into, [drag.widget], event) !== false) return finish(drag.before, drag.into);
+	}
 	if (!drag.moved) {
-		if (E.replaceTarget) return;
+		if (E.replaceTarget || event.type !== "pointerup") return;
 		if (event.shiftKey) toggleMark(drag.widget);
-		else select(E.selected === drag.widget && popoverOpen() ? null : drag.widget);
+		else {
+			const inner = E.selected === drag.widget ? innerAt(event, drag.widget) : null;
+			if (inner !== null || E.selected === drag.widget && E.inner !== null) pickInner(drag.widget, inner);
+			else select(E.selected === drag.widget && popoverOpen() ? null : drag.widget);
+		}
 		return;
 	}
 	if (drag.before !== snapshot()) {
@@ -418,6 +416,7 @@ function showMarks() {
 	const count = markedWidgets().length;
 	$("edit_delete_marked").hidden = count === 0;
 	$("edit_delete_marked").textContent = `Delete ${count} marked`;
+	$("edit_combine_marked").hidden = count < 2 || count > MOST || markedWidgets().some(item => item.kind !== "info");
 }
 
 function clearMarks() {
@@ -485,16 +484,7 @@ function startBox(event) {
 		E.marked = new Set([...already, ...inBox(box, B.layout.widgets)]);
 		showMarks();
 	};
-	const done = () => {
-		rect.remove();
-		canvas.removeEventListener("pointermove", update);
-		canvas.removeEventListener("pointerup", done);
-		canvas.removeEventListener("pointercancel", done);
-	};
-	canvas.setPointerCapture(event.pointerId);
-	canvas.addEventListener("pointermove", update);
-	canvas.addEventListener("pointerup", done);
-	canvas.addEventListener("pointercancel", done);
+	track(event, canvas, update, () => rect.remove());
 	update(event);
 }
 
@@ -516,7 +506,6 @@ function startWidthDrag(event) {
 	event.preventDefault();
 	const handle = event.currentTarget;
 	const start = { x: event.clientX, cols: deviceCols(), before: snapshot() };
-	handle.setPointerCapture(event.pointerId);
 	const move = moveEvent => {
 		const maxCols = Math.max(neededCols(), Math.floor(($("canvas_wrap").clientWidth - 2) / GRID));
 		let cols = Math.max(neededCols(), Math.min(maxCols, start.cols + Math.round((moveEvent.clientX - start.x) / GRID)));
@@ -533,15 +522,12 @@ function startWidthDrag(event) {
 		}
 	};
 	const up = () => {
-		handle.removeEventListener("pointermove", move);
-		handle.removeEventListener("pointerup", up);
 		if (start.before !== snapshot()) {
 			pushUndo(start.before);
 			queueSave();
 		}
 	};
-	handle.addEventListener("pointermove", move);
-	handle.addEventListener("pointerup", up);
+	track(event, handle, move, up);
 }
 
 function positionWidthHandle() {
@@ -562,6 +548,8 @@ function popoverOpen() {
 function select(widget) {
 	openLibrary(false);
 	E.selected = widget;
+	E.inner = null;
+	showInner(null);
 	if (E.marked.size) clearMarks();
 	E.moreOpen = false;
 	document.querySelectorAll("#canvas .widget").forEach(item => item.classList.toggle("selected", Boolean(widget) && item.dataset.id === widget.id));
@@ -641,10 +629,17 @@ function setSize(widget, key) {
 }
 
 function setSpan(widget, colspan, rowspan) {
+	const tiles = isCombo(widget) && resizeShell(widget.tiles, { w: widget.colspan, h: widget.rowspan }, { w: colspan, h: rowspan });
+	if (isCombo(widget) && !tiles) {
+		toast("The tiles in it can't get any smaller");
+		return false;
+	}
 	if (widget.col + colspan - 1 > lastCol() || widget.row + rowspan - 1 > lastRow() || blocked(widget, widget.col, widget.row, colspan, rowspan)) {
 		toast("No room for that size here");
 		return false;
 	}
+	delete widget.own;
+	if (tiles) widget.tiles = tiles;
 	widget.colspan = colspan;
 	widget.rowspan = rowspan;
 }
@@ -687,7 +682,7 @@ function openPopover(widget) {
 	const names = el("div", "pop-names");
 	names.appendChild(labelInput(widget));
 	const source = widgetSource(widget);
-	const kind = widget.kind === "info" ? (element.classList.contains("sample") ? "Info tile · sample values (not in a ship)" : "Info tile") : widget.kind !== "button" ? "Display tile" : source ? `Follows ${source.label.toLowerCase()}` : actionLabelFor(widget.action_name);
+	const kind = widget.kind === "info" ? (element.classList.contains("sample") ? "Info tile · sample values" + (["activity", "map"].includes(widget.tile) ? "" : " (not in a ship)") : "Info tile") : widget.kind !== "button" ? "Display tile" : source ? `Follows ${source.label.toLowerCase()}` : actionLabelFor(widget.action_name);
 	if (kind !== widget.label) names.appendChild(el("div", "pop-sub", kind));  // a button named like its action: said once
 	head.appendChild(names);
 	if (widget.kind === "button") {
@@ -701,12 +696,25 @@ function openPopover(widget) {
 	del.title = "Delete";
 	del.setAttribute("aria-label", "Delete");
 	del.innerHTML = TRASH_SVG;
-	del.addEventListener("click", () => deleteWidget(widget));
+	del.addEventListener("click", () => {
+		if (E.inner === null) deleteWidget(widget);
+		else deleteInner(widget);
+	});
 	head.appendChild(del);
 	pop.appendChild(head);
 
 	const grid = unitGrid();
-	if (grid) {
+	if (!isCombo(widget) || !widget.tiles[E.inner]) E.inner = null;
+	showInner(widget);
+	if (widget.kind === "info") comboRows(pop, widget);
+	if (E.inner !== null) {
+		const box = widget.tiles[E.inner], size = (w, h) => change(widget, () => { widget.tiles = resizeInner(widget.tiles, E.inner, w, h, widget.colspan, widget.rowspan); });
+		pop.appendChild(row("Size",
+			stepper(box.w, 2, widget.colspan, n => size(n, box.h), "Width in the custom tile"),
+			el("span", "pop-times", "×"),
+			stepper(box.h, 2, widget.rowspan, n => size(box.w, n), "Height in the custom tile"),
+			el("span", "pop-unit", "cells")));
+	} else if (grid) {
 		// Info view: any whole number of units, so tiles stay on the grid.
 		const setUnits = (colspan, rowspan) => change(widget, () => setSpan(widget, colspan, rowspan));
 		pop.appendChild(row("Size",
@@ -722,34 +730,38 @@ function openPopover(widget) {
 		pop.appendChild(row("Size", segmented(sizeOptions, currentSize(widget), key => change(widget, () => setSize(widget, key)), "Size")));
 	}
 
-	if (B.device === "phone") {
+	if (B.device === "phone" && E.inner === null) {
 		const pages = allScreens().map((_, number) => [number, String(number + 1)]);
 		if (B.screens[B.screens.length - 1].length > (B.screen === B.screens.length - 1 ? 1 : 0)) pages.push([pages.length, "New"]);
 		if (pages.length > 1) pop.appendChild(row("Page", segmented(pages, B.screen, number => moveToScreen(widget, number), "Move to page")));
 	}
 
 	// What the tile shows: one toggle per part; parts with Auto get their own Auto / Show / Hide row.
-	const parts = widget.kind === "info" ? (TILES[widget.tile] && TILES[widget.tile].parts) || [] : [];
+	// In a custom tile these are the settings of the tile picked in it.
+	const target = E.inner === null ? widget : widget.tiles[E.inner];
+	const parts = widget.kind === "info" ? (TILES[target.tile] && TILES[target.tile].parts) || [] : [];
 	const toggles = parts.filter(part => part.on !== "auto");
 	if (toggles.length) {
 		const group = el("div", "pop-toggles");
 		group.setAttribute("role", "group");
 		group.setAttribute("aria-label", "Show");
 		for (const part of toggles) {
-			const on = partValue(widget, part) === true;
+			const on = partValue(target, part) === true;
 			const button = el("button", "toggle", part.label);
 			button.type = "button";
 			button.setAttribute("aria-pressed", String(on));
-			button.addEventListener("click", () => change(widget, () => setPart(widget, part, !on)));
+			button.addEventListener("click", () => change(widget, () => setPart(target, part, !on)));
 			group.appendChild(button);
 		}
 		pop.appendChild(row("Show", group));
 	}
 	for (const part of parts.filter(part => part.on === "auto")) {
-		pop.appendChild(row(part.label, segmented(AUTO_MODES, partValue(widget, part) === "auto" ? "auto" : partValue(widget, part) ? "show" : "hide",
-			mode => change(widget, () => setPart(widget, part, mode === "auto" ? "auto" : mode === "show")), part.label)));
+		pop.appendChild(row(part.label, segmented(AUTO_MODES, partValue(target, part) === "auto" ? "auto" : partValue(target, part) ? "show" : "hide",
+			mode => change(widget, () => setPart(target, part, mode === "auto" ? "auto" : mode === "show")), part.label)));
 	}
-	if (widget.kind === "info" && !parts.length) pop.appendChild(el("div", "pop-matches", "Nothing to set on this tile."));
+	if (target.tile === "graph") graphRows(pop, widget, target);
+	if (target.tile === "activity") pop.appendChild(row("Period", segmented(PERIODS, periodOf(target), period => change(widget, () => setPeriod(target, period)), "Period")));
+	if (widget.kind === "info" && !parts.length && target.tile !== COMBO) pop.appendChild(el("div", "pop-matches", "Nothing to set on this tile."));
 
 	if (widget.kind === "button") {
 		pop.appendChild(row("Press", segmented([["tap", "Tap"], ["hold", "Hold"], ["release", "On release"]], pressMode(widget), mode => change(widget, () => setPressMode(widget, mode)), "Press")));
@@ -780,6 +792,352 @@ function openPopover(widget) {
 	pop.style.left = left + "px";
 	pop.style.top = top + "px";
 	pop.style.setProperty("--arrow", Math.max(16, Math.min(width - 16, rect.left - wrapRect.left + rect.width / 2 - left)) + "px");
+}
+
+// ---- Custom tiles (combo.js) ------------------------------------------------------
+// A shell with info tiles in it. Like a group in a drawing program: dragging moves the shell; a tap picks a tile in the
+// selected shell, and then dragging that one or its corner moves or sizes it alone. Dragged out, it is its own tile again.
+
+/** After a change made outside of change(): keep it, draw, and show the tile's window. */
+function finish(before, widget) {
+	clearMarks();
+	pushUndo(before);
+	queueSave();
+	render();
+	renderLibrary();
+	select(widget);
+}
+
+function hasRoom(widget, col, row, colspan, rowspan) {
+	return col + colspan - 1 <= lastCol() && row + rowspan - 1 <= lastRow() && !blocked(widget, col, row, colspan, rowspan);
+}
+
+/** Put other tiles into this one, which becomes a shell: tiles on the page, or new ones ({ tile }). Neighbours keep their
+ * places, others go where they are dropped (event) or where there is room. False (and nothing changed) if it can't be. */
+function combineTiles(widget, others, event = null) {
+	const list = B.layout.widgets, before = structuredClone(widget), placed = others.filter(other => list.includes(other));
+	B.layout.widgets = list.filter(item => !placed.includes(item));
+	const wrong = joinPlaces(widget, others, placed, event) ? null : putAll(widget, others, event);
+	if (!wrong) return true;
+	B.layout.widgets = list;
+	for (const key of Object.keys(widget)) delete widget[key];
+	Object.assign(widget, before);
+	toast(wrong);
+	return false;
+}
+
+function putAll(widget, others, event) {
+	toShell(widget, labelOf);
+	const pointer = event && cellAt(event);
+	for (const other of others) {
+		const items = isCombo(other) || other.colspan ? tilesOf(other) : [{ ...other, ...usualSize(other.tile) }];
+		for (const item of items) {
+			const at = pointer && { x: pointer.col - widget.col - item.w / 2, y: pointer.row - widget.row - item.h / 2 };
+			const wrong = put(widget, item, labelOf, { at, room: (cols, rows) => growTo(widget, cols, rows) });
+			if (wrong) return wrong;
+		}
+	}
+	return null;
+}
+
+/** Room on the page for a larger shell: to the right and down, else to the left or up. Moves its corner and tells by how much. */
+function growTo(widget, cols, rows) {
+	const x = cols - widget.colspan, y = rows - widget.rowspan, first = unitGrid() ? unitGrid().start : 1;
+	for (const shift of [{ x: 0, y: 0 }, { x, y: 0 }, { x: 0, y }, { x, y }]) {
+		const col = widget.col - shift.x, row = widget.row - shift.y;
+		if (col < first || row < first || !hasRoom(widget, col, row, cols, rows)) continue;
+		Object.assign(widget, { col, row });
+		return shift;
+	}
+	return null;
+}
+
+/** Tiles standing together: one shell over all of them, everything stays where it is. */
+function joinPlaces(widget, others, placed, event) {
+	const all = [widget, ...placed], area = item => item.colspan * item.rowspan;
+	if (event && isCombo(widget) || placed.length < others.length || all.flatMap(tilesOf).length > MOST) return false;
+	const col = Math.min(...all.map(item => item.col)), row = Math.min(...all.map(item => item.row));
+	const colspan = Math.max(...all.map(item => item.col + item.colspan)) - col, rowspan = Math.max(...all.map(item => item.row + item.rowspan)) - row;
+	if (colspan * rowspan > 1.6 * all.reduce((sum, item) => sum + area(item), 0) || !hasRoom(widget, col, row, colspan, rowspan)) return false;
+	const tiles = all.flatMap(item => tilesOf(item).map(tile => ({ ...withSize(tile), x: tile.x + item.col - col, y: tile.y + item.row - row })));
+	toShell(widget, labelOf);
+	const wide = { ...widget, tiles: [], colspan, rowspan };
+	for (const tile of tiles) put(wide, tile, labelOf, { at: tile });
+	Object.assign(widget, { col, row, colspan, rowspan, tiles, label: widget.label === labelOf(tiles[0].tile).replace(/\s*\(.*\)$/, "") ? wide.label : widget.label });
+	return true;
+}
+
+/** The info tile under the pointer. home: where the tiles were before the drag shuffled them. */
+function tileUnder(event, widget, home = null) {
+	const { col, row } = cellAt(event);
+	return B.layout.widgets.find(other => {
+		const spot = home && home.get(other) || other;
+		return other !== widget && other.kind === "info" && col >= spot.col && col < spot.col + other.colspan && row >= spot.row && row < spot.row + other.rowspan;
+	}) || null;
+}
+
+function showInto(target) {
+	document.querySelectorAll("#canvas .drop-into").forEach(item => item.classList.remove("drop-into"));
+	if (target) document.querySelector(`#canvas .widget[data-id="${CSS.escape(target.id)}"]`).classList.add("drop-into");
+}
+
+/** Dragging a tile over another moves it, and the others make way, as ever; combining is a drop on the field "Combine".
+ * True while the dragged tile would go into another one. */
+function holdOver(event, drag) {
+	const count = tilesOf(drag.widget).length, into = combineTarget(event, drag, count, count ? tileUnder(event, drag.widget, drag.home) : null);
+	if (drag.into && drag.into !== into) {
+		drag.into = null;
+		drag.lastCol = null;  // arrange again from here
+		drag.element.classList.remove("over-tile");
+		showInto(null);
+	}
+	if (!into) return false;
+	if (drag.into) followPointer(event, drag);
+	else goInto(event, drag, into);
+	return true;
+}
+
+/** The tile that would take the dragged one(s) now, or null. The same for every tile, with one inside or many, and for tiles
+ * from the list: held still over it a moment, the field "Combine" comes up, and the pointer has to be on that. Only an
+ * empty custom tile, which says "Drop tiles here", takes them at once. drag: keeps the field and the timer. */
+function combineTarget(event, drag, count, under) {
+	const onField = drag.offer && inside(event, drag.offer.field), target = onField ? drag.offer.target : under;
+	const room = target && tilesOf(target).length + count <= MOST;
+	if (onField) {
+		clearTimeout(drag.timer);
+		return target;
+	}
+	if (room && !tilesOf(target).length) {
+		offerCombine(drag, null);
+		return target;
+	}
+	if (drag.offer && drag.offer.target !== target && !nearField(event, drag.offer.field)) offerCombine(drag, null);
+	if (drag.rest && drag.rest.target === target && Math.hypot(event.clientX - drag.rest.x, event.clientY - drag.rest.y) < 8) return null;
+	clearTimeout(drag.timer);
+	drag.rest = { target, x: event.clientX, y: event.clientY };
+	const { clientX, clientY } = event;
+	if (room && !(drag.offer && drag.offer.target === target)) drag.timer = setTimeout(() => offerCombine(drag, target, { clientX, clientY }), HOLD_MS);
+	return null;
+}
+
+function inside(event, element, air = 0) {
+	const box = element.getBoundingClientRect();
+	return event.clientX >= box.left - air && event.clientX <= box.right + air && event.clientY >= box.top - air && event.clientY <= box.bottom + air;
+}
+const nearField = (event, field) => inside(event, field, 40);  // on the way to it, it stays
+
+/** Show the field to drop on for combining with target, above or below the pointer and never under it. null: take it away. */
+function offerCombine(drag, target, at = null) {
+	clearTimeout(drag.timer);
+	if (drag.offer) drag.offer.field.remove();
+	drag.offer = null;
+	if (!target) return;
+	const canvas = $("canvas"), rect = canvas.getBoundingClientRect(), field = el("div", "combine-field", "Combine");
+	const x = (at.clientX - rect.left) / B.scale, y = (at.clientY - rect.top) / B.scale;
+	canvas.appendChild(field);
+	const wide = field.offsetWidth, high = field.offsetHeight, away = drag.away || 34;
+	field.style.left = Math.max(4, Math.min(canvas.offsetWidth - wide - 4, x - wide / 2)) + "px";
+	field.style.top = (y - away - high >= 4 ? y - away - high : y + away) + "px";
+	drag.offer = { target, field };
+}
+
+function goInto(at, drag, target) {
+	drag.into = target;
+	restoreHome(drag.home);
+	drag.last = null;
+	placeAll();
+	applyPanelSize();
+	clearGuides();
+	drag.element.classList.add("over-tile");
+	showInto(target);
+	followPointer(at, drag);
+}
+
+function followPointer(at, drag) {
+	drag.element.style.left = (drag.col - 1) * GRID + (at.clientX - drag.startX) / B.scale + "px";
+	drag.element.style.top = (drag.row - 1) * GRID + (at.clientY - drag.startY) / B.scale + "px";
+}
+
+/** The number of the tile inside a custom tile that is under the pointer, or null. */
+function innerAt(event, widget) {
+	if (!isCombo(widget)) return null;
+	const { col, row } = cellAt(event), x = col - widget.col, y = row - widget.row;
+	const i = widget.tiles.findIndex(tile => x >= tile.x && x < tile.x + tile.w && y >= tile.y && y < tile.y + tile.h);
+	return i < 0 ? null : i;
+}
+
+function pickInner(widget, i) {
+	E.inner = i;
+	openPopover(widget);
+}
+
+/** Outline the picked tile inside the selected custom tile, with a corner to size it. */
+function showInner(widget) {
+	document.querySelectorAll("#canvas .combo-part.picked").forEach(item => { item.classList.remove("picked"); item.querySelector(":scope > .resize").remove(); });
+	if (!widget || E.inner === null) return;
+	const box = document.querySelector(`#canvas .combo-part[data-part="${CSS.escape(`${widget.id}/${E.inner}`)}"]`);
+	if (!box) return;
+	box.classList.add("picked");
+	const corner = el("span", "resize");
+	corner.addEventListener("pointerdown", event => { event.stopPropagation(); event.preventDefault(); if (!E.drag) startInner(event, "size"); });
+	box.appendChild(corner);
+}
+
+function startInner(event, mode) {
+	const widget = E.selected, element = document.querySelector(`#canvas .widget[data-id="${CSS.escape(widget.id)}"]`);
+	E.drag = { mode, widget, element, box: element.querySelector(".combo-part.picked"), home: widget.tiles, startX: event.clientX, startY: event.clientY, moved: false, before: snapshot() };
+	track(event, element, onInner, stopInner);
+}
+
+function onInner(event) {
+	const drag = E.drag;
+	if (!drag || !drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return;
+	if (!drag.moved) closePopover();
+	drag.moved = true;
+	const { widget, home } = drag, cell = GRID * B.scale, own = home[E.inner], { col, row } = cellAt(event);
+	const dx = (event.clientX - drag.startX) / cell, dy = (event.clientY - drag.startY) / cell;
+	drag.out = drag.mode === "move" && (col < widget.col || row < widget.row || col >= widget.col + widget.colspan || row >= widget.row + widget.rowspan);
+	drag.box.classList.toggle("out", drag.out);
+	const next = drag.out ? home : drag.mode === "move" ? moveInner(home, E.inner, Math.round(own.x + dx), Math.round(own.y + dy), widget.colspan, widget.rowspan)
+		: resizeInner(home, E.inner, Math.round(own.w + dx), Math.round(own.h + dy), widget.colspan, widget.rowspan);
+	if (next && JSON.stringify(next) !== JSON.stringify(widget.tiles)) {
+		widget.tiles = next;
+		drawTile(drag.element, widget);
+	}
+	if (drag.out) Object.assign(drag.box.style, { left: (own.x + dx) * GRID + "px", top: (own.y + dy) * GRID + "px" });
+	else Object.assign(drag.box.style, { left: widget.tiles[E.inner].x * GRID + "px", top: widget.tiles[E.inner].y * GRID + "px" });
+}
+
+function stopInner(event) {
+	const drag = E.drag;
+	E.drag = null;
+	if (!drag) return;
+	const { widget } = drag;
+	if (!drag.moved) return pickInner(widget, null);
+	if (event.type === "pointercancel") widget.tiles = drag.home;
+	else if (drag.out && event.type === "pointerup" && separate(widget, E.inner, event)) return finish(drag.before, widget);
+	if (drag.before !== snapshot()) {
+		pushUndo(drag.before);
+		queueSave();
+	}
+	render();
+}
+
+/** The rows of a tile's window about custom tiles: the tiles inside to pick from, and one to add. */
+function comboRows(pop, widget) {
+	const tiles = tilesOf(widget), tool = (text, onPick) => {
+		const button = el("button", "ghost", text);
+		button.type = "button";
+		button.addEventListener("click", onPick);
+		return button;
+	};
+	if (isCombo(widget) && tiles.length) {
+		const names = segmented([["all", "All"], ...tiles.map((one, i) => [String(i), labelOf(one.tile).replace(/\s*\(.*\)$/, "")])], E.inner === null ? "all" : String(E.inner),
+			i => pickInner(widget, i === "all" ? null : Number(i)), "Tile to set");
+		names.classList.add("wrap");
+		pop.appendChild(row("Tiles", names));
+		if (E.inner !== null) {
+			pop.appendChild(row("Place", tool("Take out", () => change(widget, () => separate(widget, E.inner) && void (E.inner = null)))));
+			return;
+		}
+		pop.appendChild(row("Place", tool("Fill the tile", () => change(widget, () => fill(widget, usualSize) ? undefined : false))));
+	}
+	if (tiles.length >= MOST) return;
+	const choice = el("select"), options = (name, entries) => {
+		if (!entries.length) return;
+		const group = el("optgroup");
+		group.label = name;
+		for (const [value, text] of entries) group.appendChild(new Option(text, value));
+		choice.appendChild(group);
+	};
+	choice.setAttribute("aria-label", "Combine with");
+	choice.appendChild(new Option("Choose a tile…", ""));
+	const near = B.layout.widgets.filter(other => other !== widget && other.kind === "info" && tilesOf(other).length && tilesOf(other).length + tiles.length <= MOST);
+	options("On this page", near.map(other => [`#${other.id}`, other.label]));
+	for (const [name, ids] of Object.entries(TILE_GROUPS)) options(name, ids.filter(id => TILES[id]).map(id => [id, TILES[id].label]));
+	choice.addEventListener("change", () => {
+		const value = choice.value, other = value.startsWith("#") ? near.find(one => `#${one.id}` === value) : { tile: value };
+		if (value) change(widget, () => combineTiles(widget, [other]));
+		renderLibrary();
+	});
+	pop.appendChild(row(isCombo(widget) ? "Add" : "Combine", choice));
+	if (isCombo(widget) && tiles.length) pop.appendChild(el("div", "pop-matches", "Tap a tile in it to move or size it. Drag it out to take it out."));
+}
+
+/** What combining made larger goes back to its size from before. */
+const giveBack = widget => shrinkBack(widget, labelOf, (col, row, colspan, rowspan) => hasRoom(widget, col, row, colspan, rowspan));
+
+/** Take one tile out of a custom one, onto the page as its own again: where it is dropped, or where there is room. */
+function separate(widget, i, event = null) {
+	const before = structuredClone(widget), out = widget.tiles[i], size = out.was || out;
+	takeOut(widget, i, labelOf);
+	giveBack(widget);
+	const single = { id: "info_" + Date.now() + "_" + Math.floor(Math.random() * 1000), kind: "info", label: labelOf(out.tile), colspan: Math.min(unitSize(size.w), maxUnits(unitGrid()) * 3 - 1), rowspan: unitSize(size.h), ...kept(out) };
+	const spot = freeSpot(single, single.colspan, single.rowspan);
+	if (!spot) {
+		for (const key of Object.keys(widget)) delete widget[key];
+		Object.assign(widget, before);
+		toast("No room for it on this page: make some, or delete a tile");
+		return false;
+	}
+	B.layout.widgets.push(Object.assign(single, spot));
+	if (event) placeNear(single, event);
+	return true;
+}
+
+function deleteInner(widget) {
+	change(widget, () => { takeOut(widget, E.inner, labelOf); giveBack(widget); E.inner = null; });
+	renderLibrary();
+}
+
+/** Move a tile that has just been added to where it was dropped; the others make way as when moving one. */
+function placeNear(widget, event) {
+	const cell = cellAt(event), grid = unitGrid(), home = new Map(B.layout.widgets.map(item => [item, { col: item.col, row: item.row }]));
+	const place = (at, span, last) => {
+		const start = Math.max(1, Math.min(last - span + 1, at - Math.floor(span / 2))), snapped = grid ? snapPos(start, grid) : start;
+		return snapped + span - 1 > last ? snapped - grid.step : snapped;
+	};
+	if (!arrangeAround(widget, place(cell.col, widget.colspan, lastCol()), place(cell.row, widget.rowspan, lastRow()), { home })) restoreHome(home);
+}
+
+function combineMarked() {
+	const [first, ...rest] = markedWidgets().sort(readingOrder), before = snapshot();
+	if (combineTiles(first, rest)) finish(before, first);
+}
+
+/** The graph's own settings: which values, how long, and each value's scale. */
+function graphRows(pop, widget, target) {
+	const options = graphOptions(target), group = el("div", "pop-toggles");
+	group.setAttribute("role", "group");
+	group.setAttribute("aria-label", "Values");
+	for (const value of VALUES) {
+		const button = el("button", "toggle", value.label);
+		button.type = "button";
+		button.setAttribute("aria-pressed", String(options.values.includes(value.key)));
+		button.addEventListener("click", () => change(widget, () => toggleValue(target, value.key)));
+		group.appendChild(button);
+	}
+	pop.appendChild(row("Values", group));
+	const time = el("select");
+	time.setAttribute("aria-label", "Time shown");
+	for (const [seconds, name] of TIMES) time.appendChild(new Option(`Last ${name}`, seconds));
+	time.value = options.seconds;
+	time.addEventListener("change", () => change(widget, () => setGraph(target, "seconds", Number(time.value))));
+	pop.appendChild(row("Time", time));
+	const scales = el("div", "pop-scales");
+	for (const value of VALUES.filter(one => options.values.includes(one.key))) {
+		const choice = el("select"), line = el("label", "", value.label);
+		for (const end of [0, ...value.scales]) choice.appendChild(new Option(end ? `${value.both ? "±" : ""}${amount(end, { ...value, digits: 0 }).join(" ").replace(".0 ", " ")}` : "Automatic", end));
+		choice.value = options.scale[value.key] || 0;
+		choice.addEventListener("change", () => change(widget, () => {
+			const scale = { ...options.scale, [value.key]: Number(choice.value) };
+			if (!scale[value.key]) delete scale[value.key];
+			setGraph(target, "scale", scale);
+		}));
+		line.appendChild(choice);
+		scales.appendChild(line);
+	}
+	pop.appendChild(row("Scale", scales));
 }
 
 /** Move a widget to another of the phone page's screens, to its first free spot there. */
@@ -971,8 +1329,14 @@ function addAction(action, cell = null) {
 }
 
 /** Add an info tile (see tiles.js) at the first free spot. */
-function addInfoTile(id) {
-	const tile = TILES[id];
+/** Add an info tile, or an empty custom tile (COMBO). event: where it was dropped; target: the tile it goes into. */
+function addInfoTile(id, event = null, target = null) {
+	const tile = id === COMBO ? { label: EMPTY_NAME, cols: 11, rows: 5 } : TILES[id];
+	if (target) {
+		const undo = snapshot();
+		if (combineTiles(target, [{ tile: id }], event)) finish(undo, target);
+		return;
+	}
 	const before = snapshot();
 	const widget = {
 		id: "info_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
@@ -985,7 +1349,9 @@ function addInfoTile(id) {
 		return;
 	}
 	Object.assign(widget, spot);
+	if (id === COMBO) widget.tiles = [];
 	B.layout.widgets.push(widget);
+	if (event) placeNear(widget, event);
 	pushUndo(before);
 	queueSave();
 	render();
@@ -1061,14 +1427,14 @@ function renderLibrary() {
 	}
 	const words = $("library_search").value.toLowerCase().split(/\s+/).filter(Boolean);
 	if (E.group === INFO_GROUP && !E.replaceTarget) {
-		const placedTiles = new Set(allScreens().flat().filter(widget => widget.kind === "info").map(widget => widget.tile));
+		const placedTiles = new Set(allScreens().flat().filter(widget => widget.kind === "info").flatMap(tilesOf).map(one => one.tile));
 		for (const [id, tile] of Object.entries(TILES)) {
 			if (!words.every(word => tile.label.toLowerCase().includes(word))) continue;
 			const button = el("button", "tile");
 			button.type = "button";
 			if (placedTiles.has(id)) button.appendChild(el("span", "placed", ""));
 			button.appendChild(el("span", "tile-label", tile.label));
-			button.addEventListener("click", () => addInfoTile(id));
+			libraryDrag(button, (event, target) => addInfoTile(id, event, target), true);
 			tiles.appendChild(button);
 		}
 		return;
@@ -1087,7 +1453,7 @@ function renderTileLibrary() {
 	$("library_title").textContent = "Add a tile";
 	$("library_search").placeholder = "Search tiles: health, fuel, location…";
 	$("library_search").setAttribute("aria-label", "Search tiles");
-	$("library_hint").textContent = "Tap to add. Drag a tile on the panel to move it, its corner to resize it.";
+	$("library_hint").textContent = "Tap to add, or drag onto the panel. To combine tiles, hold one over another and drop it on “Combine”.";
 	const groupsBox = $("library_groups");
 	const tiles = $("library_tiles");
 	groupsBox.textContent = "";
@@ -1103,16 +1469,29 @@ function renderTileLibrary() {
 	}
 	const words = $("library_search").value.toLowerCase().split(/\s+/).filter(Boolean);
 	const ids = E.tileGroup === "All" ? Object.values(TILE_GROUPS).flat() : TILE_GROUPS[E.tileGroup];
-	const placedTiles = new Set(allScreens().flat().filter(widget => widget.kind === "info").map(widget => widget.tile));
+	const placedTiles = new Set(allScreens().flat().filter(widget => widget.kind === "info").flatMap(tilesOf).map(one => one.tile));
 	let shown = 0;
-	for (const id of ids) {
+	if (words.every(word => "custom tile combine empty".includes(word))) {
+		const button = el("button", "tile custom");
+		button.type = "button";
+		button.title = `An empty tile: drop up to ${MOST} tiles into it`;
+		button.appendChild(el("span", "tile-label", "+ " + EMPTY_NAME));
+		libraryDrag(button, event => addInfoTile(COMBO, event));
+		tiles.appendChild(button);
+		shown++;
+	}
+	for (const id of newFirst(ids, "info")) {
 		const tile = TILES[id];
 		if (!tile || !words.every(word => tile.label.toLowerCase().includes(word))) continue;
 		const button = el("button", "tile");
 		button.type = "button";
 		if (placedTiles.has(id)) button.appendChild(el("span", "placed", ""));
+		if (NEW_TILES.info.includes(id)) {
+			button.classList.add("new");
+			button.appendChild(el("span", "new-mark", "New"));
+		}
 		button.appendChild(el("span", "tile-label", tile.label));
-		button.addEventListener("click", () => addInfoTile(id));
+		libraryDrag(button, (event, target) => addInfoTile(id, event, target), true);
 		tiles.appendChild(button);
 		shown++;
 	}
@@ -1148,15 +1527,26 @@ function libraryTile(action, placed) {
 }
 
 // Tap adds at the first free spot; dragging onto the panel adds where it is dropped.
+/** An info tile in the library: a tap (or Enter) adds it, dragging drops it on the panel. */
+function libraryDrag(tile, add, combines = false) {
+	tile.addEventListener("pointerdown", event => startLibraryDrag(event, tile, add, combines));
+	tile.addEventListener("click", event => { if (event.detail === 0) add(null); });
+}
+
 function startTileDrag(event, action, tile) {
+	startLibraryDrag(event, tile, at => addAction(action, at && cellAt(at)));
+}
+
+/** add(event, target): dropped there, null for a tap. combines: it can go into a tile (target), as when moving one. */
+function startLibraryDrag(event, tile, add, combines = false) {
 	if (event.button !== 0) return;
 	if (isPhone()) {  // the sheet covers the panel and scrolls: only a tap adds
-		tile.addEventListener("click", () => addAction(action), { once: true });
+		tile.addEventListener("click", clicked => { if (clicked.detail) add(null); }, { once: true });
 		return;
 	}
 	const start = { x: event.clientX, y: event.clientY };
-	let ghost = null;
-	tile.setPointerCapture(event.pointerId);
+	const drag = { away: 56 };  // the field stays clear of the tile under the pointer
+	let ghost = null, target = null;
 	const move = moveEvent => {
 		if (!ghost && Math.hypot(moveEvent.clientX - start.x, moveEvent.clientY - start.y) < 8) return;
 		if (!ghost) {
@@ -1168,22 +1558,23 @@ function startTileDrag(event, action, tile) {
 		ghost.style.top = moveEvent.clientY - 46 + "px";
 		const over = overCanvas(moveEvent);
 		$("canvas").classList.toggle("drop-target", over);
+		target = combines && over ? combineTarget(moveEvent, drag, 1, tileUnder(moveEvent, null)) : null;
+		if (!over) offerCombine(drag, null);
+		showInto(target);
+		ghost.classList.toggle("over-tile", Boolean(target));
 	};
 	const up = upEvent => {
-		tile.removeEventListener("pointermove", move);
-		tile.removeEventListener("pointerup", up);
-		tile.removeEventListener("pointercancel", up);
 		$("canvas").classList.remove("drop-target");
+		offerCombine(drag, null);
 		if (!ghost) {
-			if (upEvent.type === "pointerup") addAction(action);
+			if (upEvent.type === "pointerup") add(null);
 			return;
 		}
 		ghost.remove();
-		if (upEvent.type === "pointerup" && overCanvas(upEvent)) addAction(action, cellAt(upEvent));
+		showInto(null);
+		if (upEvent.type === "pointerup" && overCanvas(upEvent)) add(upEvent, target);
 	};
-	tile.addEventListener("pointermove", move);
-	tile.addEventListener("pointerup", up);
-	tile.addEventListener("pointercancel", up);
+	track(event, tile, move, up);
 }
 
 function overCanvas(event) {
@@ -1341,6 +1732,11 @@ export function initEditor() {
 		},
 		beforeRender() {
 			closePopover();
+			if (E.drag) {  // the page is drawn anew under a drag (changed on another device): its element is gone
+				offerCombine(E.drag, null);
+				clearGuides();
+				E.drag = null;
+			}
 		},
 		afterRender() {
 			positionWidthHandle();
@@ -1366,6 +1762,17 @@ export function initEditor() {
 		},
 	};
 	$("edit_start").addEventListener("click", startEditing);
+	let wanted = false;  // the tour's steps about edit mode (tour.js)
+	document.addEventListener("touredit", async event => {
+		wanted = event.detail;
+		if (wanted) {
+			E.tileGroup = "All";  // the steps point at tiles of several groups
+			$("library_search").value = "";
+			await setSurface("info");
+		}
+		if (wanted && !B.editing) await startEditing();
+		else if (!wanted && B.editing) await stopEditing();
+	});
 	$("edit_done").addEventListener("click", () => stopEditing());
 	$("edit_undo").addEventListener("click", undo);
 	$("edit_add").addEventListener("click", () => openLibrary(!$("library").classList.contains("open")));
@@ -1388,6 +1795,7 @@ export function initEditor() {
 		else select(null);
 	});
 	$("edit_delete_marked").addEventListener("click", deleteMarked);
+	$("edit_combine_marked").addEventListener("click", combineMarked);
 	document.addEventListener("keydown", event => {
 		if (!B.editing) return;
 		const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
@@ -1396,10 +1804,11 @@ export function initEditor() {
 			undo();
 		} else if (event.key === "Escape") {
 			if (E.replaceTarget) stopReplace();
+			else if (E.selected && E.inner !== null) pickInner(E.selected, null);
 			else select(null);
 		} else if ((event.key === "Delete" || event.key === "Backspace") && !typing) {
 			if (E.marked.size) { event.preventDefault(); deleteMarked(); }
-			else if (E.selected) { event.preventDefault(); deleteWidget(E.selected); }
+			else if (E.selected) { event.preventDefault(); if (E.inner === null) deleteWidget(E.selected); else deleteInner(E.selected); }
 		}
 	});
 	window.addEventListener("resize", positionWidthHandle);

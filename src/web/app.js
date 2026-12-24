@@ -5,8 +5,10 @@ import { THEMES, currentDesign, currentTheme, stepFrom } from "./look.js";
 import { initEditor } from "./editor.js";
 import { initOverlayTab } from "./overlay-tab.js";
 import { initSettings } from "./settings.js";
+import { initHistory } from "./history.js";
+import { initMap } from "./map.js";
 import { returnView, startSetup } from "./setup.js";
-import { SEEN_KEY, startTour } from "./tour.js";
+import { startDueTour, startTour } from "./tour.js";
 import { initLook } from "./look.js";
 import { initHomeBackground } from "./home-bg.js";
 import "./scan-entry.js";
@@ -15,9 +17,9 @@ import { makerLogo } from "./makers.js";
 
 initLook();  // before anything draws: theme and sidebar
 
-const VIEWS = ["home", "buttons", "info", "overlay", "settings"];
+const VIEWS = ["home", "buttons", "info", "overlay", "map", "history", "settings"];
 // Buttons and Info share one section: the page panel, switched between button pages and info pages.
-const SECTION = { home: "view_home", buttons: "view_buttons", info: "view_buttons", overlay: "view_overlay", settings: "view_settings" };
+const SECTION = { home: "view_home", buttons: "view_buttons", info: "view_buttons", overlay: "view_overlay", map: "view_map", history: "view_history", settings: "view_settings" };
 const viewHandlers = {
 	buttons: () => setSurface("buttons"),
 	info: () => setSurface("info"),
@@ -48,11 +50,11 @@ function initViewSwitch() {
 
 // The demo (src/demo.py): offered while the game sends nothing, in every view; it stops by itself when the game comes.
 let dataAt = 0;
+const gameLive = () => Boolean(lastData) && lastData.game.startsWith("GAME_STATE_") && Date.now() - dataAt < 5000;
 function updateDemoButton() {
 	const button = document.getElementById("demo_button");
 	const on = Boolean(lastData && lastData.demo);
-	const live = lastData && lastData.game.startsWith("GAME_STATE_") && Date.now() - dataAt < 5000;
-	button.hidden = !socketUp || (!on && live);
+	button.hidden = !socketUp || (!on && gameLive());
 	button.textContent = on ? "Stop demo" : "Demo";
 	button.classList.toggle("playing", on);
 }
@@ -69,6 +71,8 @@ const HOME_NOTES = {
 	buttons: "Your button panels, one page per seat",
 	info: "Live readouts of you and your ship",
 	overlay: "The in-game overlay: tiles, places and look",
+	map: "The star systems, and where you are in them",
+	history: "Your play sessions: flights, contracts, kills and money",
 	settings: "Game connection, theme and your other devices",
 };
 function initHome() {
@@ -77,7 +81,7 @@ function initHome() {
 		showView("settings");
 		document.getElementById("settings_setup").scrollIntoView({ block: "start" });
 	});
-	document.addEventListener("viewchange", event => { if (event.detail === "home") fillHomeLive(); });
+	document.addEventListener("viewchange", event => { if (event.detail === "home") { fillHomeLive(); fillHomeHistory(); } });
 	for (const source of document.querySelectorAll("#view_switch button")) {
 		const view = source.dataset.view;
 		if (view === "home") continue;
@@ -262,8 +266,17 @@ function fillHomeLive() {
 	const page = currentPage();
 	document.getElementById("home_live_buttons").textContent = page ? `Showing ${page.label}` : "Follows where you sit";
 	document.getElementById("home_live_info").textContent = lastData && lastData.demo ? "Showing the demo" : lastData && lastData.game === "GAME_STATE_IN_GAME" ? "Live from the game" : "Waiting for the game";
+	const where = lastData && lastData.map;
+	document.getElementById("home_live_map").textContent = where && where.name ? where.jump && where.jump.on ? "In quantum travel" : `${where.here ? "At" : "Last at"} ${where.name}` : "Position not known yet";
 	const theme = THEMES.find(t => t.id === currentTheme());
 	document.getElementById("home_live_settings").textContent = theme ? `Theme: ${theme.name}` : "";
+}
+
+async function fillHomeHistory() {
+	try {
+		const { sessions } = await api("/api/history");
+		document.getElementById("home_live_history").textContent = sessions ? `${sessions} ${sessions === 1 ? "session" : "sessions"} saved` : "Nothing saved yet";
+	} catch (error) { /* the status chip says it */ }
 }
 
 // The logo of your ship's maker, where this copy has the pictures (makers.js).
@@ -323,6 +336,9 @@ async function boot() {  // the setup screen, if needed, comes before the first 
 	initButtons();
 	initEditor();
 	viewHandlers.overlay = initOverlayTab(onTelemetry);
+	viewHandlers.map = initMap();
+	document.addEventListener("openmap", () => showView("map"));
+	viewHandlers.history = initHistory();
 	viewHandlers.settings = initSettings();
 	onConnection(up => { socketUp = up; updateStatusChip(); updateDemoButton(); });
 	onTelemetry(data => { lastData = data; dataAt = Date.now(); updateStatusChip(); updateDemoButton(); });
@@ -333,10 +349,12 @@ async function boot() {  // the setup screen, if needed, comes before the first 
 	const asked = new URLSearchParams(location.search).get("view");
 	// The app opens on Home; a ?view= link opens its own view.
 	const back = returnView();
-	document.addEventListener("starttour", () => startTour(showView));
-	document.addEventListener("setupfinished", () => { if (!localStorage.getItem(SEEN_KEY)) startTour(showView); });
+	document.addEventListener("starttour", event => startTour(showView, event.detail === "news"));
+	document.addEventListener("setupfinished", () => startDueTour(showView, { setup: true }));
 	await startSetup();
 	showView(asked ? (asked.startsWith("info:") ? "info" : "buttons") : back || "home");
+	// After an update with big changes: the short tour, once the first values say whether the game runs (then it waits for another start).
+	if (!asked && !back) setTimeout(() => { if ((!gameLive() || lastData.demo) && !document.querySelector(".welcome, .popup")) startDueTour(showView); }, 2500);
 	pollAfk();
 	setInterval(pollAfk, 1000);
 	pollOverlay();

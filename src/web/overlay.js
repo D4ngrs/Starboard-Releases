@@ -1,14 +1,17 @@
 // The in-game overlay page. src/hud_overlay.py shows it in a see-through Electron window over the game and owns
 // the window (place, size, on-top, click-through); this page draws the panels.
 // Pages follow the info pages (the telemetry's info_page); each has its own tiles and places ("overlay:<page>",
-// x/y = the panel centre as screen fractions). Edit mode comes from the HUD's F10 through /api/hud/control.
+// x/y = the panel centre as screen fractions). Edit mode comes from the HUD's edit key through /api/hud/control.
 // With ?preview=1 the page is the Overlay tab's preview (spec 2026-12-21 part 3): always editable, no edit bar of its
 // own, F10 ignored, driven by its parent with postMessage. Both reload when overlay_version moves (part 2).
 import { api, connect, onTelemetry, toast, withToken } from "./core.js";
-import { draggedShape, editingNow, needsViewport, pageToShow, panelModel, panelSlots, panelWidth, panelZoom, shouldReload, slant, tileShape, trackZone, wideModel } from "./overlay-logic.js";
+import { draggedShape, editingNow, leastWidth, needsViewport, pageToShow, panelModel, panelSlots, panelWidth, panelZoom, shouldReload, slant, tileShape, trackZone, wideModel } from "./overlay-logic.js";
+import { keyOf } from "./keys.js";
 import { gameHudGrid, gridLines, snapPoint } from "./overlay-grid.js";
 import { optionsPopover, placeBeside } from "./overlay-options.js";
 import { COLORS, GROUPS, OVERLAY_TILES, setOption, tileLabel, tileOptions } from "./overlay-tiles.js";
+import { GraphData } from "./graph-data.js";
+import { updateGraphPanel } from "./overlay-graph.js";
 import { createPanel, createWidePanel, shapePanel, updatePanel, updateWidePanel } from "./overlay-panel.js";
 
 const PANEL_H = 142;
@@ -148,6 +151,7 @@ function fadesOut(panel, model) {
 	return true;
 }
 
+const graphData = new GraphData(() => api("/api/graph"));  // follows every message, loaded once a graph is shown
 const MEMORY = {};  // per tile, one for all pages: getting into a ship changes the page, not what was seen before
 const ZONE_MEMORY = {};  // kept up to date on every page
 /** What a tile remembers between updates. After a while off the screen it starts afresh: old values are not news. */
@@ -169,8 +173,11 @@ function update(force = false) {
 		if (!panel) continue;
 		const options = tileOptions(widget.tile, widget.opts, S.settings), memory = memoryOf(widget.tile);
 		if (panelSlots(widget.tile) > 1) {
-			const model = wideModel(widget.tile, S.info, { editing: S.editing, options, memory });
-			if (!fadesOut(panel, model)) updateWidePanel(panel, model, S.font, options.text !== false);
+			const model = wideModel(widget.tile, S.info, { editing: S.editing, options, memory, graph: graphData });
+			if (widget.tile === "graph") graphData.want();
+			if (fadesOut(panel, model)) continue;
+			if (widget.tile === "graph") updateGraphPanel(panel, model, S.font);
+			else updateWidePanel(panel, model, S.font, options.text !== false);
 		} else {
 			const model = panelModel(widget.tile, S.info, S.afk, options, memory);
 			if (!fadesOut(panel, model)) updatePanel(panel, model, iconUrl, S.font);
@@ -242,6 +249,9 @@ async function pollControl() {
 		const control = await api("/api/hud/control");
 		const editing = editingNow(PREVIEW, control.editing, S.demo);
 		if (editing !== S.editing) setEditing(editing);
+		const hint = `Click a panel for its settings. ${keyOf("edit", control.keys) || "“Edit in game” in Starboard's Overlay view"} to finish`;
+		const shown = document.getElementById("edit_hint");
+		if (shown.textContent !== hint) shown.textContent = hint;
 		if (needsViewport(PREVIEW, control.viewport, viewportSent, Date.now())) sendViewport();
 		if (S.version === null) S.version = control.overlay_version;
 		else if (shouldReload(S.version, control.overlay_version, S.dragging || S.unsaved)) {
@@ -456,7 +466,7 @@ function startDrag(event, panel, widget) {
 		if (!moved) select(null);
 		moved = true;
 		if (handle) {  // the centre stays where it is
-			Object.assign(widget, draggedShape(shape, corner, fromCentre(e)));
+			Object.assign(widget, draggedShape(shape, corner, fromCentre(e), leastWidth(widget.tile)));
 			delete widget.size;
 			handle.dataset.size = `${Math.round(widget.w * 100)} × ${Math.round(widget.h * 100)}%`;
 			place(panel, widget);
@@ -594,6 +604,7 @@ async function start() {
 		S.info = data && data.info;
 		S.gamePage = data && data.info_page;
 		S.demo = Boolean(data && data.demo);
+		graphData.follow(data && data.graph);
 		followPage();
 		update();
 	});

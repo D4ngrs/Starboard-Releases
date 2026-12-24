@@ -3,9 +3,11 @@
 // scaled over a screenshot of the game, tiles to add, and the look and grid settings. Every change reaches the running
 // overlay through the server's overlay_version within about a second.
 import { api, el, settings, toast, withToken } from "./core.js";
+import { keyOf, withKey } from "./keys.js";
 import { optionsPopover, placeBeside } from "./overlay-options.js";
 import { GROUPS, OVERLAY_TILES, tileLabel } from "./overlay-tiles.js";
 import { NO_PICTURE, takeGamePicture } from "./picture-frame.js";
+import { NEW_TILES, newFirst } from "./tour-logic.js";
 import { choice, field, fill, formatValue, save, section, slider, toggle } from "./settings.js";
 
 const FALLBACK_VIEWPORT = [3440, 1440];
@@ -56,7 +58,7 @@ function build() {
 	const status = el("span", "ovt-status");
 	status.id = "ovt_status";
 	const actions = el("span", "ovt-actions");
-	actions.append(status, button("Reset to first person", "ovt_camera", "ghost"), button("Hide (F9)", "ovt_visible"), button("Edit in game (F10)", "ovt_edit"));
+	actions.append(status, button("Reset to first person", "ovt_camera", "ghost"), button("Hide", "ovt_visible"), button("Edit in game", "ovt_edit"));
 	bar.append(title, pages, select, follow, actions);
 
 	const stage = el("div", "ovt-stage");
@@ -280,11 +282,15 @@ function renderTiles() {
 	const words = T.search.toLowerCase().split(/\s+/).filter(Boolean);
 	const found = tile => words.every(word => `${tileLabel(tile)} ${OVERLAY_TILES[tile].group}`.toLowerCase().includes(word));
 	// A library: every tile is offered on every page. One that is on the shown page already is ticked and can't be added again.
-	const shown = known.filter(tile => (T.group === "All" || OVERLAY_TILES[tile].group === T.group) && found(tile));
+	const shown = newFirst(known, "overlay").filter(tile => (T.group === "All" || OVERLAY_TILES[tile].group === T.group) && found(tile));
 	for (const tile of shown) {
 		const used = T.used.includes(tile);
 		const button = el("button", "tile");
 		button.type = "button";
+		if (NEW_TILES.overlay.includes(tile)) {
+			button.classList.add("new");
+			button.appendChild(el("span", "new-mark", "New"));
+		}
 		button.appendChild(el("span", "tile-label", tileLabel(tile)));
 		if (used) {
 			button.appendChild(el("span", "placed", "✓"));
@@ -372,11 +378,12 @@ function renderStatus() {
 	const running = Boolean(c && c.running);
 	$("ovt_status").textContent = !c ? "Checking…" : running ? c.editing ? "Editing in game" : c.visible ? "Shown in game" : "Hidden in game" : "Starts with the game";
 	$("ovt_status").classList.toggle("running", running);
-	$("ovt_visible").textContent = c && !c.visible ? "Show (F9)" : "Hide (F9)";
+	$("ovt_visible").textContent = withKey(c && !c.visible ? "Show" : "Hide", "toggle");
+	$("ovt_edit").textContent = withKey("Edit in game", "edit");
 	$("ovt_edit").classList.toggle("primary", Boolean(c && c.editing));
 	$("ovt_visible").disabled = !running;
 	$("ovt_camera").disabled = !running;
-	$("ovt_camera").title = "Use when the overlay shows in third person and hides in first (F4 got out of step)";
+	$("ovt_camera").title = `Use when the overlay shows in third person and hides in first (${keyOf("camera") || "the camera key"} got out of step)`;
 	$("ovt_edit").disabled = !running;
 	renderCaption();
 }
