@@ -1,5 +1,18 @@
 # What's new in Starboard
 
+## 0.6.0 (2026-12-26)
+- Touchscreen window for the Corsair Xeneon Edge and other second screens: buttons, info or both side by side
+- No such screen? Settings, Touchscreen window has a preview
+- Flight display: a new info and overlay tile with scales for speed, altitude and heading, and a “Too low” warning
+- Map tile: a larger map, also with names and gateways shown
+- Custom tiles: easier to size and to combine; “Combine” names the tile it goes into; each text keeps its own size
+- Info tiles: numbers and captions line up; a small tile leaves out details instead of shrinking its text
+- Game performance, info and overlay tile: optional graph, highest, lowest and 1% low FPS
+- Tile settings: say when something switched on has no room in the tile
+- Performance and Contract tiles show sample values in edit mode
+- Fixed: the mobiGlas button's icon was tiny
+- Fixed: names and numbers ran into each other on a small Ship shields tile
+
 ## 0.5.0 (2026-12-24)
 - Map: a new section with Stanton, Pyro and Nyx, your last known place and your quantum jumps
 - History: a new section with your play sessions, saved on your PC: graphs, kills, contracts, jumps and money

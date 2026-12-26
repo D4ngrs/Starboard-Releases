@@ -5,16 +5,16 @@
 // With ?preview=1 the page is the Overlay tab's preview (spec 2026-12-21 part 3): always editable, no edit bar of its
 // own, F10 ignored, driven by its parent with postMessage. Both reload when overlay_version moves (part 2).
 import { api, connect, onTelemetry, toast, withToken } from "./core.js";
-import { draggedShape, editingNow, leastWidth, needsViewport, pageToShow, panelModel, panelSlots, panelWidth, panelZoom, shouldReload, slant, tileShape, trackZone, wideModel } from "./overlay-logic.js";
+import { draggedShape, editingNow, leastWidth, needsViewport, pageToShow, panelHeight, panelModel, panelSlots, panelWidth, panelZoom, shouldReload, slant, tileShape, trackZone, wideModel } from "./overlay-logic.js";
 import { keyOf } from "./keys.js";
 import { gameHudGrid, gridLines, snapPoint } from "./overlay-grid.js";
 import { optionsPopover, placeBeside } from "./overlay-options.js";
 import { COLORS, GROUPS, OVERLAY_TILES, setOption, tileLabel, tileOptions } from "./overlay-tiles.js";
 import { GraphData } from "./graph-data.js";
 import { updateGraphPanel } from "./overlay-graph.js";
+import { displaySvg } from "./overlay-display.js";
 import { createPanel, createWidePanel, shapePanel, updatePanel, updateWidePanel } from "./overlay-panel.js";
 
-const PANEL_H = 142;
 
 const PREVIEW = new URLSearchParams(location.search).get("preview") === "1";
 const S = {
@@ -43,7 +43,7 @@ function handleZoom() {
 
 function place(panel, widget) {
 	const scale = panelZoom(S.settings.overlay_scale, innerHeight);
-	const shape = tileShape(widget), base = { w: panelWidth(panelSlots(widget.tile)), h: PANEL_H };
+	const shape = tileShape(widget), base = { w: panelWidth(panelSlots(widget.tile)), h: panelHeight(widget.tile) };
 	const box = { w: base.w * shape.w, h: base.h * shape.h };
 	const look = tileOptions(widget.tile, widget.opts, S.settings);
 	panel.contentSize = look.scale / 100;
@@ -152,6 +152,7 @@ function fadesOut(panel, model) {
 }
 
 const graphData = new GraphData(() => api("/api/graph"));  // follows every message, loaded once a graph is shown
+const fpsData = new GraphData(() => api("/api/graph/fps"));
 const MEMORY = {};  // per tile, one for all pages: getting into a ship changes the page, not what was seen before
 const ZONE_MEMORY = {};  // kept up to date on every page
 /** What a tile remembers between updates. After a while off the screen it starts afresh: old values are not news. */
@@ -173,10 +174,12 @@ function update(force = false) {
 		if (!panel) continue;
 		const options = tileOptions(widget.tile, widget.opts, S.settings), memory = memoryOf(widget.tile);
 		if (panelSlots(widget.tile) > 1) {
-			const model = wideModel(widget.tile, S.info, { editing: S.editing, options, memory, graph: graphData });
+			const model = wideModel(widget.tile, S.info, { editing: S.editing, options, memory, graph: widget.tile === "performance" ? fpsData : graphData });
 			if (widget.tile === "graph") graphData.want();
+			if (widget.tile === "performance" && ["graph", "high", "low", "low1"].some(key => options[key])) fpsData.want();
 			if (fadesOut(panel, model)) continue;
 			if (widget.tile === "graph") updateGraphPanel(panel, model, S.font);
+			else if (widget.tile === "flight_display") updateGraphPanel(panel, model, S.font, displaySvg);
 			else updateWidePanel(panel, model, S.font, options.text !== false);
 		} else {
 			const model = panelModel(widget.tile, S.info, S.afk, options, memory);
@@ -605,6 +608,7 @@ async function start() {
 		S.gamePage = data && data.info_page;
 		S.demo = Boolean(data && data.demo);
 		graphData.follow(data && data.graph);
+		fpsData.follow(data && data.fps);
 		followPage();
 		update();
 	});

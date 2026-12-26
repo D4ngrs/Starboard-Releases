@@ -1,9 +1,11 @@
-"""Button and info page layouts per device class (tablet and phone).
+"""Button and info page layouts per device class (tablet, phone and touchscreen).
 
 The tablet layout (`page:<id>` in layouts.json) and the phone's (`page:<id>:phone-pages`) are separate sets of widgets. A
 phone shows a page as one or more screens of a fixed size, so nothing scrolls: each of its widgets names its "screen".
 Until a page is edited for the phone, its screens are filled from the tablet's widgets.
 (`page:<id>:phone` is how versions up to 0.2 stored a phone: only positions. Its order and sizes are still used for that.)
+A touchscreen (the Corsair Xeneon Edge, app/touch_window.js) works like a phone, with screens of its own sizes: one for buttons and info
+side by side, one for either alone, and both again for a screen that stands upright (TOUCH_SIZES; src/web/touch-screen.js picks one).
 Pure functions: no file access, inputs are never changed.
 """
 import copy
@@ -15,6 +17,17 @@ POSITION_KEYS = ("col", "row", "colspan", "rowspan")
 # Where widgets may sit: positions start + k*step, spans n*step - gap. Buttons use every cell;
 # info pages use units (see info_pages.INFO_GRID). The right margin equals the left one (start - 1).
 BUTTON_GRID = {"start": 1, "step": 1, "gap": 0, "phone_cols": PHONE_COLS, "phone_rows": PHONE_ROWS}
+
+
+# Per touchscreen layout: cells for a button page, units for an info page (cols, rows). Each has about the shape of its part of
+# a 2560 x 720 screen without the page bar, so a cell is about 32 px there: a button is as wide as a finger needs.
+TOUCH_SIZES = {
+	"edge": ((41, 21), (12, 6)),
+	"edge-wide": ((81, 21), (25, 6)),
+	"edge-tall": ((21, 36), (7, 12)),
+	"edge-long": ((21, 71), (7, 25)),
+}
+DEVICE_ENDINGS = (":phone", ":phone-pages", *(f":{device}" for device in TOUCH_SIZES))
 
 
 def snap_span(span, grid):
@@ -39,6 +52,22 @@ def phone_view(view):
 
 def phone_pages_view(view):
 	return view + ":phone-pages"
+
+
+def device_view(view, device):
+	"""Under which name a device with screens (a phone or a touchscreen) keeps its own layout of this page."""
+	return phone_pages_view(view) if device == "phone" else f"{view}:{device}"
+
+
+def touch_grid(device, grid=None):
+	"""The grid with a touchscreen's size in place of the phone's."""
+	grid = grid or BUTTON_GRID
+	cells, units = TOUCH_SIZES[device]
+	if grid["step"] == 1:
+		cols, rows = cells
+	else:
+		cols, rows = (2 * (grid["start"] - 1) + count * grid["step"] - grid["gap"] for count in units)
+	return {**grid, "phone_cols": cols, "phone_rows": rows}
 
 
 def _overlaps(a, b):
@@ -115,8 +144,35 @@ def phone_layout(tablet, stored, old=None, grid=None):
 	if all(widget["id"] in spots for widget in widgets):
 		for widget in widgets:
 			widget.update(_position(spots[widget["id"]]))
-	widgets.sort(key=lambda item: (item.get("row", 1), item.get("col", 1)))
+	widgets.sort(key=lambda item: (item.get("screen") or 0, item.get("row", 1), item.get("col", 1)))
 	return {**size, "widgets": widgets, "screens": _fill_screens(widgets, grid)}
+
+
+def touch_layout(tablet, stored, device, others=(), grid=None):
+	"""The page as a touchscreen shows it, in the shape of phone_layout(). Until it is edited there it starts as the page of
+	another of the touchscreen's layouts (others) or the tablet's: arranged the same, in the middle, if that fits on one screen."""
+	grid = touch_grid(device, grid)
+	if stored:
+		return phone_layout(tablet, stored, None, grid)
+	source = next((layout for layout in others if layout), tablet)
+	kept = _keep_arrangement(source, grid)
+	return phone_layout(tablet, kept, None, grid) if kept else phone_layout({**source, "view": tablet.get("view")}, None, None, grid)
+
+
+def _keep_arrangement(layout, grid):
+	"""The widgets moved to the middle of the screen, or None if they need more than one."""
+	widgets = copy.deepcopy(layout.get("widgets", []))
+	if not widgets or any(widget.get("screen") for widget in widgets) or not all(key in widget for widget in widgets for key in POSITION_KEYS):
+		return None
+	for col, span, size in (("col", "colspan", grid["phone_cols"]), ("row", "rowspan", grid["phone_rows"])):
+		first = min(widget[col] for widget in widgets)
+		used = max(widget[col] + widget[span] for widget in widgets) - first
+		if used > size - 2:
+			return None
+		start = 2 + (size - 2 - used) // 2 // grid["step"] * grid["step"]
+		for widget in widgets:
+			widget[col] += start - first
+	return {"widgets": [{**widget, "screen": 0} for widget in widgets], "screens": 1}
 
 
 def _fill_screens(widgets, grid):

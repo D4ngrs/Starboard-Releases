@@ -141,7 +141,7 @@ export function heading(value) {
 	if (design === "holo") {
 		let marks = "";
 		for (let d = 0; d < 360; d += 10) marks += ray(d % 30 ? 72 : 66, 79, d, ACCENT, d % 30 ? 0.8 : 1.8) + (d % 30 ? "" : `<g transform="rotate(${d} 100 100)">${text(100, 50, POINTS[d] || d / 10, d % 90 ? 12 : 16, d ? INK : ACCENT)}</g>`);
-		return svg(130, 130, "8 8 184 184", `<circle cx="100" cy="100" r="88" fill="none" stroke="${SUBTLE}" stroke-width=".7"/><g transform="rotate(${(-deg).toFixed(1)} 100 100)">${marks}</g><path d="M100 26l-6-13h12z" fill="#fff"/><path d="M100 74l5 17 14 9-14-1-2 10h-6l-2-10-14 1 14-9z" fill="none" stroke="${ACCENT}" stroke-width="1.6"/>${text(100, 136, label, 18, INK, 'class="p-value"')}`);
+		return svg(130, 130, "8 8 184 184", `<circle cx="100" cy="100" r="88" fill="none" stroke="${SUBTLE}" stroke-width=".7"/><g transform="rotate(${(-deg).toFixed(1)} 100 100)">${marks}</g><path d="M100 26l-6-13h12z" fill="#fff"/><path d="M100 74l5 17 14 9-14-1-2 10h-6l-2-10-14 1 14-9z" fill="none" stroke="${ACCENT}" stroke-width="1.6"/>${text(100, 136, label && `${label}<tspan class="p-text">°</tspan>`, 18, INK, 'class="p-value"')}`);
 	}
 	let marks = "";
 	for (let d = -60; d <= 420; d += 5) {

@@ -1,14 +1,19 @@
 // Edit mode: move/resize with slot reordering, the action library, the button popover, undo, autosave.
-// Phones have pages of their own: edited on the phone itself, or on a PC or tablet with the switch Tablet | Phone.
-import { GRID, api, el, iconUrl, isPhone, toast } from "./core.js";
+// Phones and the touchscreen window have pages of their own: edited on a PC or tablet with the switch Tablet | Phone | Touchscreen,
+// a phone's also on the phone itself.
+import { GRID, api, el, iconUrl, isPhone, ownDevice, settings, toast } from "./core.js";
+import { editedTouchDevice, hasScreens, isTouchLayout, touchControls } from "./touch-screen.js";
 import {
-	B, adoptLayout, allScreens, applyPanelSize, currentPage, deviceCols, followPlayer, neededCols, normalizeWidget, render, setDevice, setSurface,
-	showScreen, stateSuppliesIcons, useScreens, widgetIconName, widgetSource, drawTile,
+	B, SHIP_TILES, adoptLayout, allScreens, applyPanelSize, currentPage, deviceCols, followPlayer, neededCols, normalizeWidget, render, setDevice, setSurface,
+	showScreen, stateSuppliesIcons, tellEdited, useScreens, widgetIconName, widgetSource, drawTile,
 } from "./buttons.js";
 import { safetyTaps } from "./safety.js";
-import { TILES, TILE_GROUPS, labelOf, usualSize } from "./tiles.js";
-import { COMBO, EMPTY_NAME, MOST, fill, isCombo, kept, moveInner, put, resizeInner, resizeShell, shrinkBack, takeOut, tilesOf, toShell, unitSize, withSize } from "./combo.js";
+import { TILES, TILE_GROUPS, labelOf, leftOut, usualSize } from "./tiles.js";
+import { COMBO, EMPTY_NAME, MOST, coveredBy, fill, gripOf, isCombo, kept, moveInner, put, resizeInner, resizeShell, shrinkBack, takeOut, tilesOf, toShell, unitSize, withSize } from "./combo.js";
 import { PERIODS, periodOf, setPeriod } from "./activity.js";
+import { DISPLAY_CHOICES, displayOptions, setDisplay } from "./flight-display.js";
+import { fpsSeconds, setFpsSeconds } from "./performance-tile.js";
+import { getDesign } from "./gauges.js";
 import { TIMES, VALUES, amount, graphOptions, setGraph, toggleValue } from "./graph.js";
 import { freeSpace, guides, sizeMatches, snapPosition, snapSpan } from "./snap.js";
 import { NEW_TILES, newFirst } from "./tour-logic.js";
@@ -21,7 +26,7 @@ const SIZES = { S: [3, 3], M: [4, 4], L: [6, 6], Wide: [8, 4] };
 const UNDO_LIMIT = 50;
 const INFO_GROUP = "Info tiles";
 const ICON_GRID_LIMIT = 60;
-const HOLD_MS = 400;  // a dragged tile held still over another for this long: the "Combine" field comes up
+const HOLD_MS = 400, STILL_PX = 16;  // a dragged tile held still (within this) over another for this long: the "Combine" field comes up
 
 const E = {
 	selected: null,
@@ -56,10 +61,10 @@ function lastCol() {
 	return deviceCols() - (grid ? grid.start - 1 : 0);
 }
 
-/** The last row a widget may use: a phone's screen has an end, other pages grow. */
+/** The last row a widget may use: a phone's or touchscreen's screen has an end, other pages grow. */
 function lastRow() {
 	const grid = unitGrid();
-	return B.device === "phone" ? B.layout.rows - (grid ? grid.start - 1 : 0) : Infinity;
+	return hasScreens(B.device) ? B.layout.rows - (grid ? grid.start - 1 : 0) : Infinity;
 }
 
 function snapPos(value, grid) {
@@ -134,7 +139,7 @@ function blocked(widget, col, row, colspan, rowspan, placed = B.layout.widgets) 
 
 function freeSpot(widget, colspan, rowspan) {
 	const grid = unitGrid();
-	const air = !grid && B.device === "phone" ? 1 : 0;  // a free cell around buttons that are placed by themselves
+	const air = !grid && hasScreens(B.device) ? 1 : 0;  // a free cell around buttons that are placed by themselves
 	const first = grid ? grid.start : 1 + air, step = grid ? grid.step : 1;
 	const columns = lastCol() - air;
 	const rows = B.layout.widgets.reduce((max, other) => Math.max(max, other.row + other.rowspan), 1) + rowspan + step;
@@ -149,7 +154,7 @@ function freeSpot(widget, colspan, rowspan) {
 /** A spot for a new widget. On a phone that may be on another of the page's screens, or on a new one: it is shown then. */
 function findRoom(widget) {
 	const here = freeSpot(widget, widget.colspan, widget.rowspan);
-	if (here || B.device !== "phone") return here;
+	if (here || !hasScreens(B.device)) return here;
 	const screens = allScreens(), shown = B.screen, count = screens.length;
 	if (screens[count - 1].length) screens.push([]);
 	for (let number = 0; number < screens.length; number++) {
@@ -233,7 +238,7 @@ async function persist() {
 	E.saveTimer = null;
 	const body = { view: B.layout.view, widgets: B.layout.widgets, cols: B.layout.cols, rows: B.layout.rows };
 	const device = B.device;
-	if (device === "phone") {
+	if (hasScreens(device)) {
 		body.screens = allScreens().length;
 		body.widgets = allScreens().flatMap((widgets, screen) => widgets.map(widget => ({ ...widget, screen })));
 	}
@@ -682,7 +687,7 @@ function openPopover(widget) {
 	const names = el("div", "pop-names");
 	names.appendChild(labelInput(widget));
 	const source = widgetSource(widget);
-	const kind = widget.kind === "info" ? (element.classList.contains("sample") ? "Info tile · sample values" + (["activity", "map"].includes(widget.tile) ? "" : " (not in a ship)") : "Info tile") : widget.kind !== "button" ? "Display tile" : source ? `Follows ${source.label.toLowerCase()}` : actionLabelFor(widget.action_name);
+	const kind = widget.kind === "info" ? (element.classList.contains("sample") ? "Info tile · sample values" + (SHIP_TILES.has(widget.tile) ? " (not in a ship)" : "") : "Info tile") : widget.kind !== "button" ? "Display tile" : source ? `Follows ${source.label.toLowerCase()}` : actionLabelFor(widget.action_name);
 	if (kind !== widget.label) names.appendChild(el("div", "pop-sub", kind));  // a button named like its action: said once
 	head.appendChild(names);
 	if (widget.kind === "button") {
@@ -730,7 +735,7 @@ function openPopover(widget) {
 		pop.appendChild(row("Size", segmented(sizeOptions, currentSize(widget), key => change(widget, () => setSize(widget, key)), "Size")));
 	}
 
-	if (B.device === "phone" && E.inner === null) {
+	if (hasScreens(B.device) && E.inner === null) {
 		const pages = allScreens().map((_, number) => [number, String(number + 1)]);
 		if (B.screens[B.screens.length - 1].length > (B.screen === B.screens.length - 1 ? 1 : 0)) pages.push([pages.length, "New"]);
 		if (pages.length > 1) pop.appendChild(row("Page", segmented(pages, B.screen, number => moveToScreen(widget, number), "Move to page")));
@@ -739,7 +744,7 @@ function openPopover(widget) {
 	// What the tile shows: one toggle per part; parts with Auto get their own Auto / Show / Hide row.
 	// In a custom tile these are the settings of the tile picked in it.
 	const target = E.inner === null ? widget : widget.tiles[E.inner];
-	const parts = widget.kind === "info" ? (TILES[target.tile] && TILES[target.tile].parts) || [] : [];
+	const parts = widget.kind === "info" ? ((TILES[target.tile] && TILES[target.tile].parts) || []).filter(part => !part.design || part.design === getDesign()) : [];
 	const toggles = parts.filter(part => part.on !== "auto");
 	if (toggles.length) {
 		const group = el("div", "pop-toggles");
@@ -754,12 +759,19 @@ function openPopover(widget) {
 			group.appendChild(button);
 		}
 		pop.appendChild(row("Show", group));
+		const drawn = element.querySelectorAll(".tile-fit")[E.inner || 0], left = drawn ? leftOut(drawn) : [];
+		const names = toggles.filter(part => left.includes(part.key) && partValue(target, part) === true).map(part => part.label);
+		if (names.length) pop.appendChild(el("div", "pop-matches", `No room for: ${names.join(", ")}. Make the tile larger.`));
 	}
 	for (const part of parts.filter(part => part.on === "auto")) {
 		pop.appendChild(row(part.label, segmented(AUTO_MODES, partValue(target, part) === "auto" ? "auto" : partValue(target, part) ? "show" : "hide",
 			mode => change(widget, () => setPart(target, part, mode === "auto" ? "auto" : mode === "show")), part.label)));
 	}
 	if (target.tile === "graph") graphRows(pop, widget, target);
+	if (target.tile === "flight_display") displayRows(pop, widget, target);
+	if (target.tile === "performance" && ["graph", "high", "low", "low1"].some(key => partValue(target, TILES.performance.parts.find(part => part.key === key)))) {
+		pop.appendChild(row("Time", timeChoice(fpsSeconds(target), seconds => change(widget, () => setFpsSeconds(target, seconds)))));
+	}
 	if (target.tile === "activity") pop.appendChild(row("Period", segmented(PERIODS, periodOf(target), period => change(widget, () => setPeriod(target, period)), "Period")));
 	if (widget.kind === "info" && !parts.length && target.tile !== COMBO) pop.appendChild(el("div", "pop-matches", "Nothing to set on this tile."));
 
@@ -867,13 +879,14 @@ function joinPlaces(widget, others, placed, event) {
 	return true;
 }
 
-/** The info tile under the pointer. home: where the tiles were before the drag shuffled them. */
-function tileUnder(event, widget, home = null) {
-	const { col, row } = cellAt(event);
-	return B.layout.widgets.find(other => {
-		const spot = home && home.get(other) || other;
-		return other !== widget && other.kind === "info" && col >= spot.col && col < spot.col + other.colspan && row >= spot.row && row < spot.row + other.rowspan;
-	}) || null;
+/** The info tile the dragged one is over: by the pointer, else by what the dragged tile covers. drag: a move on the page;
+ * its `home` has where the tiles were before they made way. A tile from the list has only the pointer. */
+function tileUnder(event, drag = null) {
+	const { col, row } = cellAt(event), widget = drag && drag.widget, cell = GRID * B.scale;
+	const at = (spot, { colspan, rowspan }) => ({ x: spot.col, y: spot.row, w: colspan, h: rowspan });
+	const spots = B.layout.widgets.filter(other => other !== widget && other.kind === "info").map(other => ({ item: other, home: at(drag && drag.home.get(other) || other, other), now: at(other, other) }));
+	const box = drag ? { x: drag.col + (event.clientX - drag.startX) / cell, y: drag.row + (event.clientY - drag.startY) / cell, w: widget.colspan, h: widget.rowspan } : { x: col, y: row, w: 1, h: 1 };
+	return coveredBy({ x: col, y: row }, box, spots);
 }
 
 function showInto(target) {
@@ -884,7 +897,7 @@ function showInto(target) {
 /** Dragging a tile over another moves it, and the others make way, as ever; combining is a drop on the field "Combine".
  * True while the dragged tile would go into another one. */
 function holdOver(event, drag) {
-	const count = tilesOf(drag.widget).length, into = combineTarget(event, drag, count, count ? tileUnder(event, drag.widget, drag.home) : null);
+	const count = tilesOf(drag.widget).length, into = combineTarget(event, drag, count, count ? tileUnder(event, drag) : null);
 	if (drag.into && drag.into !== into) {
 		drag.into = null;
 		drag.lastCol = null;  // arrange again from here
@@ -901,7 +914,7 @@ function holdOver(event, drag) {
  * from the list: held still over it a moment, the field "Combine" comes up, and the pointer has to be on that. Only an
  * empty custom tile, which says "Drop tiles here", takes them at once. drag: keeps the field and the timer. */
 function combineTarget(event, drag, count, under) {
-	const onField = drag.offer && inside(event, drag.offer.field), target = onField ? drag.offer.target : under;
+	const onField = drag.offer && inside(event, drag.offer.field, 8), target = onField ? drag.offer.target : under;
 	const room = target && tilesOf(target).length + count <= MOST;
 	if (onField) {
 		clearTimeout(drag.timer);
@@ -912,7 +925,8 @@ function combineTarget(event, drag, count, under) {
 		return target;
 	}
 	if (drag.offer && drag.offer.target !== target && !nearField(event, drag.offer.field)) offerCombine(drag, null);
-	if (drag.rest && drag.rest.target === target && Math.hypot(event.clientX - drag.rest.x, event.clientY - drag.rest.y) < 8) return null;
+	// Still there. Also when the tile has just made way from under the pointer: it was the one meant.
+	if (drag.rest && (drag.rest.target === target || !target) && Math.hypot(event.clientX - drag.rest.x, event.clientY - drag.rest.y) < STILL_PX) return null;
 	clearTimeout(drag.timer);
 	drag.rest = { target, x: event.clientX, y: event.clientY };
 	const { clientX, clientY } = event;
@@ -931,8 +945,10 @@ function offerCombine(drag, target, at = null) {
 	clearTimeout(drag.timer);
 	if (drag.offer) drag.offer.field.remove();
 	drag.offer = null;
+	document.querySelectorAll("#canvas .offered").forEach(item => item.classList.remove("offered"));
 	if (!target) return;
-	const canvas = $("canvas"), rect = canvas.getBoundingClientRect(), field = el("div", "combine-field", "Combine");
+	document.querySelector(`#canvas .widget[data-id="${CSS.escape(target.id)}"]`).classList.add("offered");
+	const canvas = $("canvas"), rect = canvas.getBoundingClientRect(), field = el("div", "combine-field", `Combine with ${target.label || labelOf(target.tile)}`);
 	const x = (at.clientX - rect.left) / B.scale, y = (at.clientY - rect.top) / B.scale;
 	canvas.appendChild(field);
 	const wide = field.offsetWidth, high = field.offsetHeight, away = drag.away || 34;
@@ -978,14 +994,14 @@ function showInner(widget) {
 	const box = document.querySelector(`#canvas .combo-part[data-part="${CSS.escape(`${widget.id}/${E.inner}`)}"]`);
 	if (!box) return;
 	box.classList.add("picked");
-	const corner = el("span", "resize");
+	const corner = el("span", `resize ${gripOf(widget.tiles[E.inner], widget.colspan, widget.rowspan)}`);
 	corner.addEventListener("pointerdown", event => { event.stopPropagation(); event.preventDefault(); if (!E.drag) startInner(event, "size"); });
 	box.appendChild(corner);
 }
 
 function startInner(event, mode) {
 	const widget = E.selected, element = document.querySelector(`#canvas .widget[data-id="${CSS.escape(widget.id)}"]`);
-	E.drag = { mode, widget, element, box: element.querySelector(".combo-part.picked"), home: widget.tiles, startX: event.clientX, startY: event.clientY, moved: false, before: snapshot() };
+	E.drag = { mode, widget, element, box: element.querySelector(".combo-part.picked"), home: widget.tiles, grip: gripOf(widget.tiles[E.inner], widget.colspan, widget.rowspan), startX: event.clientX, startY: event.clientY, moved: false, before: snapshot() };
 	track(event, element, onInner, stopInner);
 }
 
@@ -999,7 +1015,7 @@ function onInner(event) {
 	drag.out = drag.mode === "move" && (col < widget.col || row < widget.row || col >= widget.col + widget.colspan || row >= widget.row + widget.rowspan);
 	drag.box.classList.toggle("out", drag.out);
 	const next = drag.out ? home : drag.mode === "move" ? moveInner(home, E.inner, Math.round(own.x + dx), Math.round(own.y + dy), widget.colspan, widget.rowspan)
-		: resizeInner(home, E.inner, Math.round(own.w + dx), Math.round(own.h + dy), widget.colspan, widget.rowspan);
+		: resizeInner(home, E.inner, Math.round(own.w + (drag.grip === "nw" ? -dx : dx)), Math.round(own.h + (drag.grip === "nw" ? -dy : dy)), widget.colspan, widget.rowspan, drag.grip);
 	if (next && JSON.stringify(next) !== JSON.stringify(widget.tiles)) {
 		widget.tiles = next;
 		drawTile(drag.element, widget);
@@ -1105,6 +1121,25 @@ function combineMarked() {
 	if (combineTiles(first, rest)) finish(before, first);
 }
 
+/** The flight display's own settings; those of a part only while it is shown. */
+function displayRows(pop, widget, target) {
+	const options = displayOptions(target), shown = key => partValue(target, TILES.flight_display.parts.find(part => part.key === key));
+	for (const [key, { label, options: choices, unit, when }] of Object.entries(DISPLAY_CHOICES)) {
+		if (when && !shown(when)) continue;
+		const control = segmented(choices.map(([value, name]) => [String(value), name]), String(options[key]), value => change(widget, () => setDisplay(target, key, choices.find(([one]) => String(one) === value)[0])), label);
+		pop.appendChild(unit ? row(label, control, el("span", "pop-unit", unit)) : row(label, control));
+	}
+}
+
+function timeChoice(now, onPick) {
+	const time = el("select");
+	time.setAttribute("aria-label", "Time shown");
+	for (const [seconds, name] of TIMES) time.appendChild(new Option(`Last ${name}`, seconds));
+	time.value = now;
+	time.addEventListener("change", () => onPick(Number(time.value)));
+	return time;
+}
+
 /** The graph's own settings: which values, how long, and each value's scale. */
 function graphRows(pop, widget, target) {
 	const options = graphOptions(target), group = el("div", "pop-toggles");
@@ -1118,12 +1153,7 @@ function graphRows(pop, widget, target) {
 		group.appendChild(button);
 	}
 	pop.appendChild(row("Values", group));
-	const time = el("select");
-	time.setAttribute("aria-label", "Time shown");
-	for (const [seconds, name] of TIMES) time.appendChild(new Option(`Last ${name}`, seconds));
-	time.value = options.seconds;
-	time.addEventListener("change", () => change(widget, () => setGraph(target, "seconds", Number(time.value))));
-	pop.appendChild(row("Time", time));
+	pop.appendChild(row("Time", timeChoice(options.seconds, seconds => change(widget, () => setGraph(target, "seconds", seconds)))));
 	const scales = el("div", "pop-scales");
 	for (const value of VALUES.filter(one => options.values.includes(one.key))) {
 		const choice = el("select"), line = el("label", "", value.label);
@@ -1558,7 +1588,7 @@ function startLibraryDrag(event, tile, add, combines = false) {
 		ghost.style.top = moveEvent.clientY - 46 + "px";
 		const over = overCanvas(moveEvent);
 		$("canvas").classList.toggle("drop-target", over);
-		target = combines && over ? combineTarget(moveEvent, drag, 1, tileUnder(moveEvent, null)) : null;
+		target = combines && over ? combineTarget(moveEvent, drag, 1, tileUnder(moveEvent)) : null;
 		if (!over) offerCombine(drag, null);
 		showInto(target);
 		ghost.classList.toggle("over-tile", Boolean(target));
@@ -1585,7 +1615,13 @@ function overCanvas(event) {
 // ---- Entering and leaving edit mode ------------------------------------------
 
 function realDevice() {
-	return isPhone() ? "phone" : "tablet";
+	return ownDevice();
+}
+
+/** The touchscreen's size, for the layout that fits it; unknown outside the app: then a Xeneon Edge lying down. */
+async function touchSize() {
+	const controls = touchControls(), state = controls && await controls.state().catch(() => null);
+	return state && state.size || undefined;
 }
 
 function updateBar() {
@@ -1598,7 +1634,8 @@ function updateBar() {
 	$("edit_copy_wrap").hidden = !editing || B.surface !== "info";  // button pages hold different buttons per seat
 	if (!editing) closeCopyMenu();
 	for (const button of document.querySelectorAll("#device_switch button")) {
-		button.setAttribute("aria-pressed", String(button.dataset.device === B.device));
+		button.setAttribute("aria-pressed", String((button.dataset.device === "touch" ? isTouchLayout(B.device) : button.dataset.device === B.device)));
+		if (button.dataset.device === "touch") button.hidden = !settings.touch_window && !settings.touch_preview;
 	}
 	$("view_buttons").classList.toggle("editing", editing);
 }
@@ -1620,13 +1657,14 @@ async function startEditing() {
 
 /** follow: false when the view switches right after (switching opens its own page). */
 async function stopEditing({ follow = true } = {}) {
-	if (B.device === "phone" && allScreens().some(widgets => !widgets.length) && B.screens.length > 1) {  // empty pages go
+	if (hasScreens(B.device) && allScreens().some(widgets => !widgets.length) && B.screens.length > 1) {  // empty pages go
 		const shown = B.layout.widgets, filled = B.screens.filter(widgets => widgets.length);
 		useScreens(filled.length ? filled : [[]], filled.indexOf(shown));
 		queueSave();
 	}
 	await flush();
 	B.editing = false;
+	tellEdited();
 	openLibrary(false);
 	E.selected = null;
 	E.marked.clear();
@@ -1639,6 +1677,7 @@ async function stopEditing({ follow = true } = {}) {
 }
 
 async function switchDevice(device) {
+	if (device === "touch") device = editedTouchDevice(settings.touch_show, await touchSize());
 	if (device === B.device) return;
 	await flush();
 	E.undo = [];
@@ -1652,8 +1691,8 @@ async function resetPage() {
 	const page = currentPage();
 	if (!page) return;
 	const what = B.surface === "info" ? "tiles" : "buttons";
-	const question = B.device === "phone"
-		? `Reset the ${page.label} page on phones? It gets the ${what} of the tablet page again.`
+	const question = hasScreens(B.device)
+		? `Reset the ${page.label} page on ${B.device === "phone" ? `phones? It gets the ${what} of the tablet page again.` : "the touchscreen? It is filled from your other pages again."}`
 		: `Reset the ${page.label} page to its default ${what}?`;
 	if (!confirm(question)) return;
 	await flush();
@@ -1708,7 +1747,7 @@ function openCopyMenu() {
 
 async function copyLayout(page, boxes) {
 	const names = boxes.map(box => box.dataset.label);
-	if (!confirm(`Replace the layout of ${names.join(", ")} with the ${page.label} layout${B.device === "phone" ? " on phones" : ""}?`)) return;
+	if (!confirm(`Replace the layout of ${names.join(", ")} with the ${page.label} layout${B.device === "phone" ? " on phones" : isTouchLayout(B.device) ? " on the touchscreen" : ""}?`)) return;
 	await flush();  // copy what's on screen, including a save still waiting
 	try {
 		const result = await api(`/api/layouts/${encodeURIComponent(page.view)}/copy?device=${B.device}`, { method: "POST", body: { to: boxes.map(box => box.value) } });

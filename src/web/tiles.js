@@ -5,11 +5,14 @@ import { hitSides } from "./combat-text.js";
 import { GRID, api, withToken } from "./core.js";
 import { ACTIVITY_PARTS, ActivityData, drawActivity, periodOf } from "./activity.js";
 import { GRAPH_PARTS, drawGraph, graphOptions } from "./graph.js";
+import { DISPLAY_PARTS, displayOptions, drawDisplay } from "./flight-display.js";
 import { GraphData } from "./graph-data.js";
 import { mapData } from "./map-data.js";
 import { MAP_PARTS, mapTile } from "./map-logic.js";
-import { G_ZONES, dial, dialMax, heading, levelBar, number, pair, ring, shieldRings, tanks } from "./gauges.js";
+import { G_ZONES, dial, dialMax, getDesign, heading, levelBar, number, pair, ring, shieldRings, tanks } from "./gauges.js";
 import { scanText } from "./overlay-logic.js";
+import { besides, fpsLine, fpsSeconds, fpsStats } from "./performance-tile.js";
+import { lineUp, stack } from "./stack.js";
 import { boostLevel, helmetLevel, hpLevel, levelOf, pct } from "./tile-logic.js";
 import { partShown } from "./tile-text.js";
 
@@ -41,8 +44,18 @@ function levelColor(fraction, normal = COLORS.accent) {
 	return level ? COLORS[level] : normal;
 }
 
-function small(label, fraction, color, iconName, value, { iconColor, valueColor, warn, sub } = {}) {
-	return `<span class="t-label">${label}</span>${arc(fraction, color, warn || iconName, iconColor || (warn ? COLORS.bad : "var(--ink)"))}<span class="t-value p-value"${valueColor ? ` style="color:${valueColor}"` : ""}>${value}</span>${sub ? `<span class="t-sub p-text">${sub}</span>` : ""}`;
+/** A tile of the shared layout (stack.js); items: see there, one per key of the tile's `stack`. */
+function stacked(widget, items, style) {
+	return stack(widget, TILES[widget.tile], items, innerSize(widget), { style });
+}
+/** A symbol or drawing for it, a value, and a quiet line. */
+const shows = widget => key => partShown(widget, TILES[widget.tile].parts.find(part => part.key === key));
+/** A number with its caption, and beside it what there is room for (performance-tile.js). */
+const factTile = (widget, value, color, caption, rows, graph = null, asked = 0) => besides({ ...innerSize(widget), rows, graph, asked: widget.topped ? 0 : asked, main: box => stack(widget, TILES[widget.tile], [says(value, color), quiet(caption)], box) });
+const drawn = draw => ({ draw }), symbol = draw => ({ draw: size => draw(Math.round(size * 0.86)) }), says = (text, color, cls = "") => ({ text, color, cls }), quiet = (text, color, cls = "") => ({ text, color, cls: `quiet ${cls}`, mono: false });
+
+function small(widget, fraction, color, iconName, value, { iconColor, valueColor, warn, sub } = {}) {
+	return stacked(widget, [drawn(size => arc(fraction, color, warn || iconName, iconColor || (warn ? COLORS.bad : "var(--ink)"), size)), says(value, valueColor), quiet(sub || "")]);
 }
 
 /** "~2 h 30" / "~45 min": time left until a level runs out (food, water), from the server's estimate. */
@@ -110,45 +123,47 @@ function compass(heading) {
 export const TILES = {
 	// Health on foot, with your state from the server (checked live 2026-12-20): a hit flashes the tile red and shows
 	// what it took; bleeding, healing, downed and dead get their own line. The state line keeps its space.
-	health: { label: "Health", cols: 5, rows: 5, parts: [SYMBOL, VALUE, P("state", "State")], html: ({ you }) => {
+	health: { label: "Health", cols: 5, rows: 5, stack: ["icon", "value", "state"], parts: [SYMBOL, VALUE, P("state", "State")], html: ({ you }, widget) => {
 		const st = vitalState(you);
 		const value = st.down ? st.text : pct(you.health);
-		return `${st.hit ? '<span class="t-hitflash p-flash"></span>' : ""}${small("Health", st.down ? 0 : you.health, st.down ? COLORS.bad : levelColor(you.health, COLORS.bad), "health", value, { valueColor: st.down ? COLORS.bad : null })}<span class="t-vstate p-state${st.down ? " flash" : ""}" style="color:${st.color}">${st.down ? "" : st.text}</span>`;
+		return `${st.hit ? '<span class="t-hitflash p-flash"></span>' : ""}${stacked(widget, [drawn(size => arc(st.down ? 0 : you.health, st.down ? COLORS.bad : levelColor(you.health, COLORS.bad), "health", "var(--ink)", size)),
+			says(value, st.down ? COLORS.bad : null, st.down ? "flash" : ""), { ...quiet(st.down ? "" : st.text, st.color), cls: "strong" }])}`;
 	} },
 	// Like the big tile: the running line and the colours follow the heart rate; the ring fills with it.
-	heart: { label: "Heart rate", cols: 5, rows: 5, parts: [P("icon", "Pulse line"), VALUE], html: ({ you }) => `<span class="t-label">Heart</span><div class="hr-gauge" style="--beat:${beatSeconds(you.heart_rate)}s;--hr:${heartColor(you.heart_rate)}">${arc(heartFill(you.heart_rate), "var(--hr)", null, null, 70, ecg(40, 20, 3))}</div><span class="t-value p-value" style="color:var(--hr)">${you.heart_rate ? `${Math.round(you.heart_rate)} bpm` : DASH}</span>` },
-	body_temp: { label: "Body temperature", cols: 5, rows: 5, parts: [SYMBOL, VALUE], html: ({ you }) => {
+	heart: { label: "Heart rate", cols: 5, rows: 5, stack: ["icon", "value"], parts: [P("icon", "Pulse line"), VALUE], html: ({ you }, widget) => stacked(widget, [drawn(size => `<div class="hr-gauge">${arc(heartFill(you.heart_rate), "var(--hr)", null, null, size, ecg(size * 0.57, size * 0.28, 3))}</div>`),
+		says(you.heart_rate ? `${Math.round(you.heart_rate)} bpm` : DASH, "var(--hr)", "t-value")], `--beat:${beatSeconds(you.heart_rate)}s;--hr:${heartColor(you.heart_rate)}`) },
+	body_temp: { label: "Body temperature", cols: 5, rows: 5, stack: ["icon", "value"], parts: [SYMBOL, VALUE], html: ({ you }, widget) => {
 		const t = you.body_temperature, off = t != null && (t < 35 || t > 39);
-		return small("Body temp", t == null ? null : Math.max(0, Math.min(1, (t - 30) / 14)), off ? COLORS.bad : COLORS.good, "temp-body", t == null ? DASH : `${num(t, 1)} °C`, off && t > 39 ? { warn: "warn-heat" } : {});
+		return small(widget, t == null ? null : Math.max(0, Math.min(1, (t - 30) / 14)), off ? COLORS.bad : COLORS.good, "temp-body", t == null ? DASH : `${num(t, 1)} °C`, off && t > 39 ? { warn: "warn-heat" } : {});
 	} },
-	outside_temp: { label: "Outside temperature", cols: 5, rows: 5, parts: [SYMBOL, VALUE], html: ({ you }) => small("Outside", you.outside_temperature == null ? null : Math.max(0, Math.min(1, (you.outside_temperature + 100) / 200)), COLORS.accent, "temp-outside", you.outside_temperature == null ? DASH : `${num(you.outside_temperature)} °C`) },
-	food: { label: "Food", cols: 5, rows: 5, parts: [SYMBOL, VALUE, P("text", "Time left")], html: ({ you }) => small("Food", you.hunger, levelColor(you.hunger), "food", pct(you.hunger), { iconColor: you.hunger != null && you.hunger < 0.4 ? levelColor(you.hunger) : undefined, sub: timeLeft(you.food_minutes) }) },
-	water: { label: "Water", cols: 5, rows: 5, parts: [SYMBOL, VALUE, P("text", "Time left")], html: ({ you }) => small("Water", you.thirst, levelColor(you.thirst), "water", pct(you.thirst), you.thirst != null && you.thirst < 0.2 ? { warn: "warn-water", sub: timeLeft(you.water_minutes) } : { iconColor: you.thirst != null && you.thirst < 0.4 ? COLORS.warn : undefined, sub: timeLeft(you.water_minutes) }) },
-	oxygen: { label: "Oxygen", cols: 5, rows: 5, parts: [SYMBOL, VALUE], html: ({ you }) => small("Oxygen", you.oxygen, levelColor(you.oxygen), "oxygen", pct(you.oxygen), you.oxygen != null && you.oxygen < 0.2 ? { warn: "warn-oxygen" } : {}) },
-	intox: { label: "Intoxication", cols: 5, rows: 5, parts: [SYMBOL, VALUE], html: ({ you }) => {
+	outside_temp: { label: "Outside temperature", cols: 5, rows: 5, stack: ["icon", "value"], parts: [SYMBOL, VALUE], html: ({ you }, widget) => small(widget, you.outside_temperature == null ? null : Math.max(0, Math.min(1, (you.outside_temperature + 100) / 200)), COLORS.accent, "temp-outside", you.outside_temperature == null ? DASH : `${num(you.outside_temperature)} °C`) },
+	food: { label: "Food", cols: 5, rows: 5, stack: ["icon", "value", "text"], parts: [SYMBOL, VALUE, P("text", "Time left")], html: ({ you }, widget) => small(widget, you.hunger, levelColor(you.hunger), "food", pct(you.hunger), { iconColor: you.hunger != null && you.hunger < 0.4 ? levelColor(you.hunger) : undefined, sub: timeLeft(you.food_minutes) }) },
+	water: { label: "Water", cols: 5, rows: 5, stack: ["icon", "value", "text"], parts: [SYMBOL, VALUE, P("text", "Time left")], html: ({ you }, widget) => small(widget, you.thirst, levelColor(you.thirst), "water", pct(you.thirst), you.thirst != null && you.thirst < 0.2 ? { warn: "warn-water", sub: timeLeft(you.water_minutes) } : { iconColor: you.thirst != null && you.thirst < 0.4 ? COLORS.warn : undefined, sub: timeLeft(you.water_minutes) }) },
+	oxygen: { label: "Oxygen", cols: 5, rows: 5, stack: ["icon", "value"], parts: [SYMBOL, VALUE], html: ({ you }, widget) => small(widget, you.oxygen, levelColor(you.oxygen), "oxygen", pct(you.oxygen), you.oxygen != null && you.oxygen < 0.2 ? { warn: "warn-oxygen" } : {}) },
+	intox: { label: "Intoxication", cols: 5, rows: 5, stack: ["icon", "value"], parts: [SYMBOL, VALUE], html: ({ you }, widget) => {
 		const tier = intoxTier(you.intoxication);
-		return small("Intox.", tier && tier.fill, tier ? tier.color : COLORS.warn, "intox", tier ? tier.name : DASH, { valueColor: tier && tier.level ? tier.color : undefined });
+		return small(widget, tier && tier.fill, tier ? tier.color : COLORS.warn, "intox", tier ? tier.name : DASH, { valueColor: tier && tier.level ? tier.color : undefined });
 	} },
-	radiation: { label: "Radiation", cols: 5, rows: 5, parts: [SYMBOL, VALUE], html: ({ you }) => {
+	radiation: { label: "Radiation", cols: 5, rows: 5, stack: ["icon", "value"], parts: [SYMBOL, VALUE], html: ({ you }, widget) => {
 		const r = you.radiation, high = r != null && r > 1;
-		return small("Radiation", r == null ? null : Math.min(1, r / 10), high ? COLORS.bad : COLORS.good, "radiation", r == null ? DASH : `${num(r, 1)} R/s`, high ? { warn: "warn-radiation" } : {});
+		return small(widget, r == null ? null : Math.min(1, r / 10), high ? COLORS.bad : COLORS.good, "radiation", r == null ? DASH : `${num(r, 1)} R/s`, high ? { warn: "warn-radiation" } : {});
 	} },
 	// Helmet (user, 2026-12-20). The telemetry has no helmet field: without breathable air, blood oxygen tells it
 	// (100 % = helmet on, 0 = off and suffocating); in breathable air it can't be told, so the helmet is grey.
-	helmet: { label: "Helmet", cols: 5, rows: 5, parts: [SYMBOL, TEXT_OFF], html: ({ you }) => {
+	helmet: { label: "Helmet", cols: 5, rows: 5, stack: ["icon", "text"], parts: [SYMBOL, TEXT_OFF], html: ({ you }, widget) => {
 		const st = helmetState(you);
-		return `<span class="t-label">Helmet</span><div class="t-state${st.alert ? " t-helmet-alert" : ""}"><span class="p-icon">${icon("helmet", st.color, 64)}</span><span class="t-vstate p-text" style="color:${st.color}">${st.text}</span></div>`;
+		return stacked(widget, [symbol(size => `<span class="p-icon${st.alert ? " t-alert" : ""}">${icon("helmet", st.color, size)}</span>`), quiet(st.text, st.color)]);
 	} },
-	air: { label: "Air", cols: 5, rows: 5, parts: [SYMBOL, VALUE], html: ({ you }) => {
+	air: { label: "Air", cols: 5, rows: 5, stack: ["icon", "value"], parts: [SYMBOL, VALUE], html: ({ you }, widget) => {
 		const ok = you.breathable, color = ok == null ? "var(--ink-muted)" : ok ? COLORS.good : COLORS.bad;
 		// Not breathable: vacuum when there's next to no pressure (space reads about 0.005 bar), else bad air.
 		const vacuum = you.pressure != null && you.pressure < 0.05;
-		return small("Air", null, color, "lungs", ok == null ? DASH : ok ? "SAFE" : vacuum ? "NO AIR" : "TOXIC", { iconColor: color, valueColor: color });
+		return small(widget, null, color, "lungs", ok == null ? DASH : ok ? "SAFE" : vacuum ? "NO AIR" : "TOXIC", { iconColor: color, valueColor: color });
 	} },
-	pressure: { label: "Pressure", cols: 5, rows: 5, parts: [SYMBOL, VALUE], html: ({ you }) => small("Pressure", you.pressure == null ? null : Math.min(1, you.pressure / 2), COLORS.accent, "pressure", you.pressure == null ? DASH : `${num(you.pressure, 2)} bar`) },
-	gravity: { label: "Gravity", cols: 5, rows: 5, parts: [SYMBOL, VALUE], html: ({ you }) => small("Gravity", you.gravity == null ? null : Math.min(1, you.gravity / 3), COLORS.accent, "gravity", you.gravity == null ? DASH : `${num(you.gravity, 2)} G`) },
-	uec: { label: "aUEC", cols: 5, rows: 5, parts: [SYMBOL, VALUE], html: ({ you }) => `<span class="t-label">aUEC</span><div class="p-icon">${icon("uec", COLORS.warn, 84)}</div><span class="t-value p-value">${you.uec == null ? DASH : num(you.uec)}</span>` },  // symbol and number, no ring
-	crimestat: { label: "CrimeStat", cols: 5, rows: 5, parts: [P("text", "Jurisdiction")], html: ({ you }) => `<span class="t-label">CrimeStat</span>${crimeBadge(you.crime_stat)}<span class="t-value p-text" style="color:${CRIME_COLORS[Math.max(0, Math.min(5, you.crime_stat || 0))]}">${you.armistice ? "Armistice" : esc(you.jurisdiction || "")}</span>` },
+	pressure: { label: "Pressure", cols: 5, rows: 5, stack: ["icon", "value"], parts: [SYMBOL, VALUE], html: ({ you }, widget) => small(widget, you.pressure == null ? null : Math.min(1, you.pressure / 2), COLORS.accent, "pressure", you.pressure == null ? DASH : `${num(you.pressure, 2)} bar`) },
+	gravity: { label: "Gravity", cols: 5, rows: 5, stack: ["icon", "value"], parts: [SYMBOL, VALUE], html: ({ you }, widget) => small(widget, you.gravity == null ? null : Math.min(1, you.gravity / 3), COLORS.accent, "gravity", you.gravity == null ? DASH : `${num(you.gravity, 2)} G`) },
+	uec: { label: "aUEC", cols: 5, rows: 5, stack: ["icon", "value"], parts: [SYMBOL, VALUE], html: ({ you }, widget) => stacked(widget, [symbol(size => icon("uec", COLORS.warn, size)), says(you.uec == null ? DASH : num(you.uec))]) },  // symbol and number, no ring
+	crimestat: { label: "CrimeStat", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [P("text", "Jurisdiction")], html: ({ you }, widget) => stacked(widget, [drawn(size => crimeBadge(you.crime_stat, size)), quiet(you.armistice ? "Armistice" : esc(you.jurisdiction || ""), CRIME_COLORS[Math.max(0, Math.min(5, you.crime_stat || 0))])]) },
 	quantum_fuel: { label: "Quantum fuel", cols: 11, rows: 5, parts: [SYMBOL, VALUE], html: ({ ship }) => fuel("Quantum fuel", "quantum-fuel", ship.quantum_fuel, ship) },
 	hydrogen_fuel: { label: "Hydrogen fuel", cols: 11, rows: 5, parts: [SYMBOL, VALUE], html: ({ ship }) => fuel("Hydrogen fuel", "hydrogen-fuel", ship.hydrogen_fuel, ship) },
 	fuel: { label: "Fuel (both)", cols: 11, rows: 5, parts: [P("icon", "Symbols"), P("value", "Values")], html: ({ ship }) => noFuel(ship) || `<span class="t-label">Fuel</span><div class="t-fuels">${fuelRow("hydrogen-fuel", ship.hydrogen_fuel)}${fuelRow("quantum-fuel", ship.quantum_fuel)}${boostRow(ship.boost)}</div>` },
@@ -184,11 +199,10 @@ export const TILES = {
 	// Hull: the ship's one health value (all parts plus Maelstrom damage; it moves slowly). Flashes red while the game's
 	// HIT light flashes: that means under fire (shield hits, hull hits, even near misses), on for the whole burst
 	// plus about 1 s (checked live 2026-12-20). The hull value tells whether you took damage.
-	hull: { label: "Hull", cols: 5, rows: 5, parts: [SYMBOL, VALUE, P("flash", "Flash on hit")], html: ({ ship }) => {
+	hull: { label: "Hull", cols: 5, rows: 5, stack: ["icon", "value"], parts: [SYMBOL, VALUE, P("flash", "Flash on hit")], html: ({ ship }, widget) => {
 		if (!ship.name) return noShip("Hull");
 		const hp = ship.health, hit = lightState(ship, "hit").state === "major";
-		const center = icon(SHIP_ICON, hit ? COLORS.bad : "var(--ink)", 34);
-		return `<span class="t-label">Hull</span>${hit ? '<span class="t-hitflash p-flash"></span>' : ""}${arc(hp, hpColor(hp), null, null, 70, center)}<span class="t-value p-value">${hp == null ? "" : pct(hp)}</span>`;
+		return (hit ? '<span class="t-hitflash p-flash"></span>' : "") + stacked(widget, [drawn(size => arc(hp, hpColor(hp), null, null, size, icon(SHIP_ICON, hit ? COLORS.bad : "var(--ink)", Math.round(size * 0.48)))), says(hp == null ? "" : pct(hp))]);
 	} },
 	// Combat: what the game tells about an attacker. Checked live with a second player (2026-12-20): RADR lights while
 	// someone targets you, HIT while a targeting ship fires at you (near misses too: "under fire"), MISL for
@@ -206,21 +220,21 @@ export const TILES = {
 			<div class="t-cdetail p-text" style="color:${COLORS.bad}">${detail}</div>
 			<div class="t-cchips p-chips">${chip(c.targeted, "TARGETED", COLORS.warn)}${chip(c.fire, "FIRE", COLORS.bad, c.fire)}${chip(c.hit, "HIT", COLORS.bad)}${chip(c.missile, "MISSILE", COLORS.bad, c.incoming)}</div></div></div>`;
 	} },
-	combat_alert: { label: "Combat alert", cols: 5, rows: 5, parts: [SYMBOL, TEXT_OFF], html: ({ ship }) => {
+	combat_alert: { label: "Combat alert", cols: 5, rows: 5, stack: ["icon", "text"], parts: [SYMBOL, TEXT_OFF], html: ({ ship }, widget) => {
 		if (!ship.name) return noShip("Combat");
 		const c = combatState(ship);
 		const [text, color] = c.incoming ? ["Missile!", COLORS.bad] : c.missile ? ["Missile lock", COLORS.bad] : c.fire ? ["Under fire", COLORS.bad] : c.targeted ? ["Targeted", COLORS.warn] : ["Clear", "var(--ink-subtle)"];
-		return `<span class="t-label">Combat</span>${radarSvg(color, c.fire || c.incoming)}<span class="t-ctext p-text" style="color:${color}">${text}</span>`;
+		return stacked(widget, [drawn(size => radarSvg(color, c.fire || c.incoming, size)), quiet(text, color)]);
 	} },
-	hit_alert: { label: "Hit warning", cols: 5, rows: 5, parts: [P("ship", "Ship and sides"), P("text", "Side")], html: ({ ship }) => {
+	hit_alert: { label: "Hit warning", cols: 5, rows: 5, stack: ["ship", "text"], parts: [P("ship", "Ship and sides"), P("text", "Side")], html: ({ ship }, widget) => {
 		if (!ship.name) return noShip("Hit");
 		const c = combatState(ship);
-		return `<span class="t-label">Hit</span>${hitShip(ship, c, 46)}<span class="t-ctext p-text" style="color:${c.hit ? COLORS.bad : "var(--ink-subtle)"}">${c.hit ? c.hitText : "No hits"}</span>`;
+		return stacked(widget, [drawn(size => hitShip(ship, c, size)), quiet(c.hit ? c.hitText : "No hits", c.hit ? COLORS.bad : null)]);
 	} },
-	shield_total: { label: "Shield total", cols: 5, rows: 5, parts: [SYMBOL, VALUE], html: ({ ship }) => {
+	shield_total: { label: "Shield total", cols: 5, rows: 5, stack: ["icon", "value"], parts: [SYMBOL, VALUE], html: ({ ship }, widget) => {
 		if (!ship.name) return noShip("Shields");
 		const level = ship.shield_level;
-		return small("Shields", level, hpColor(level), "shields", level == null ? "Off" : pct(level), level == null ? { iconColor: "var(--ink-subtle)" } : {});
+		return small(widget, level, hpColor(level), "shields", level == null ? "Off" : pct(level), level == null ? { iconColor: "var(--ink-subtle)" } : {});
 	} },
 	shields: { label: "Ship shields", cols: 11, rows: 5, parts: [SYMBOL, P("text", "Names"), VALUE, P("total", "Total"), P("hull", "Hull")], html: ({ ship }) => {
 		if (!ship.name) return noShip("Ship shields");
@@ -238,24 +252,24 @@ export const TILES = {
 	position: { label: "Position", cols: 11, rows: 5, parts: [P("text", "Caption", false)], html: ({ you }) => `<span class="t-label">Position</span><div><div class="t-big sm">${esc(you.seat || DASH)}</div><div class="t-sub p-text">Position</div></div>` },
 	contract: { label: "Contract", cols: 11, rows: 5, parts: [SYMBOL, P("objective", "Objective"), P("title", "Contract name"), P("giver", "Giver"), P("progress", "Progress"), P("timer", "Time left")], html: ({ contract }) => contractTile(contract) },
 	// ---- Flight states (gear, coupled, cruise, assists) ----
-	gear: { label: "Landing gear", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => {
+	gear: { label: "Landing gear", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => {
 		if (!flight) return noShip("Gear");
 		const g = GEAR[flight.gear] || GEAR.none;
-		return `<span class="t-label">Gear</span><div class="${g.moving ? "blink" : ""}">${icon(gearIcon(flight.landed ? "deployed" : flight.gear), g.color, 64)}</div><span class="t-sub p-text" style="color:${g.color}">${flight.landed ? "Landed" : g.text}</span>`;
+		return stacked(widget, [symbol(size => `<div class="${g.moving ? "blink" : ""}">${icon(gearIcon(flight.landed ? "deployed" : flight.gear), g.color, size)}</div>`), quiet(flight.landed ? "Landed" : g.text, g.color)]);
 	} },
-	coupled: { label: "Coupled / Decoupled", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => {
+	coupled: { label: "Coupled / Decoupled", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => {
 		if (!flight) return noShip("Coupled");
 		const on = flight.assists && flight.assists.coupled;
 		const color = on == null ? "var(--ink-subtle)" : on ? COLORS.good : COLORS.warn;
-		return `<span class="t-label">Coupled</span>${icon("coupled", color, 64)}<span class="t-sub p-text" style="color:${color}">${on == null ? "" : on ? "Coupled" : "Decoupled"}</span>`;
+		return stacked(widget, [symbol(size => icon("coupled", color, size)), quiet(on == null ? "" : on ? "Coupled" : "Decoupled", color)]);
 	} },
-	cruise: { label: "Cruise control", cols: 5, rows: 5, parts: [P("speed", "Speed")], html: ({ flight }) => {
+	cruise: { label: "Cruise control", cols: 5, rows: 5, symbol: true, stack: [null, "speed"], parts: [P("speed", "Speed")], html: ({ flight }, widget) => {
 		if (!flight) return noShip("Cruise");
 		const on = flight.assists && flight.assists.cruise;
 		const color = on ? COLORS.accent : "var(--surface-3)";
-		// The badge with the speed under it while cruise is on (the telemetry has no set speed: actual speed). The line is
-		// kept (invisible) while off, so the badge doesn't change size when cruise turns on.
-		return `<span class="t-label">Cruise</span>${cruiseBadge(color, 56)}<span class="t-value p-speed" style="color:${color}${on ? "" : ";visibility:hidden"}">${num(on ? flight.speed : 0)} m/s</span>`;
+		// The badge with the speed under it while cruise is on (the telemetry has no set speed: actual speed). The line
+		// keeps its place while off.
+		return stacked(widget, [drawn(size => cruiseBadge(color, Math.round(size * 0.85))), says(on ? `${num(flight.speed)} m/s` : "", color)]);
 	} },
 	flight_assists: { label: "Flight assists", cols: 17, rows: 5, parts: [P("text", "Names")], html: ({ flight }) => {
 		if (!flight) return noShip("Flight assists");
@@ -280,24 +294,25 @@ export const TILES = {
 			${cell("vtol", "VTOL", flight.vtol == null ? null : flight.vtol !== "retracted", COLORS.accent)}</div>`;
 	} },
 	// Separate state tiles: each lights up only while its state is true (dim otherwise; struck through when the ship lacks it).
-	st_gear_down: { label: "Gear down", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => stateLight(flight, "Gear down", "landing-gear-none", (f, a) => f.gear === "deployed" && !f.landed, COLORS.good, (f, a) => f.gear != null) },
-	st_gear_up: { label: "Gear up", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => stateLight(flight, "Gear up", "landing-gear-up", (f, a) => f.gear === "retracted", COLORS.accent, (f, a) => f.gear != null) },
-	st_gear_moving: { label: "Gear moving", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => stateLight(flight, "Gear moving", flight && flight.gear === "retracting" ? "landing-gear-up" : "landing-gear", (f, a) => f.gear === "deploying" || f.gear === "retracting", COLORS.warn, (f, a) => f.gear != null) },
-	st_landed: { label: "Landed", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => stateLight(flight, "Landed", "landing-gear-none", (f, a) => f.landed, COLORS.good, (f, a) => true) },
-	st_coupled_on: { label: "Coupled", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => stateLight(flight, "Coupled", "coupled", (f, a) => a.coupled === true, COLORS.good, (f, a) => a.coupled != null) },
-	st_decoupled: { label: "Decoupled", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => stateLight(flight, "Decoupled", "coupled", (f, a) => a.coupled === false, COLORS.warn, (f, a) => a.coupled != null) },
-	st_esp: { label: "ESP", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => stateLight(flight, "ESP", "esp", (f, a) => a.esp, COLORS.good, (f, a) => a.esp != null) },
-	st_g_safe: { label: "G-safe", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => stateLight(flight, "G-safe", "g-limiter", (f, a) => a.g_safe, COLORS.good, (f, a) => a.g_safe != null) },
-	st_proximity_assist: { label: "Proximity assist", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => stateLight(flight, "Proximity assist", "prox", (f, a) => a.proximity_assist, COLORS.good, (f, a) => a.proximity_assist != null) },
-	st_gravity_compensation: { label: "Gravity compensation", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => stateLight(flight, "Gravity compensation", "gravity-generator", (f, a) => a.gravity_compensation, COLORS.good, (f, a) => a.gravity_compensation != null) },
-	st_vtol: { label: "VTOL", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ flight }) => stateLight(flight, "VTOL", "vtol", (f, a) => f.vtol != null && f.vtol !== "retracted", COLORS.accent, (f, a) => f.vtol != null) },
+	st_gear_down: { label: "Gear down", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => stateLight(widget, flight, "landing-gear-none", (f, a) => f.gear === "deployed" && !f.landed, COLORS.good, (f, a) => f.gear != null) },
+	st_gear_up: { label: "Gear up", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => stateLight(widget, flight, "landing-gear-up", (f, a) => f.gear === "retracted", COLORS.accent, (f, a) => f.gear != null) },
+	st_gear_moving: { label: "Gear moving", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => stateLight(widget, flight, flight && flight.gear === "retracting" ? "landing-gear-up" : "landing-gear", (f, a) => f.gear === "deploying" || f.gear === "retracting", COLORS.warn, (f, a) => f.gear != null) },
+	st_landed: { label: "Landed", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => stateLight(widget, flight, "landing-gear-none", (f, a) => f.landed, COLORS.good, (f, a) => true) },
+	st_coupled_on: { label: "Coupled", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => stateLight(widget, flight, "coupled", (f, a) => a.coupled === true, COLORS.good, (f, a) => a.coupled != null) },
+	st_decoupled: { label: "Decoupled", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => stateLight(widget, flight, "coupled", (f, a) => a.coupled === false, COLORS.warn, (f, a) => a.coupled != null) },
+	st_esp: { label: "ESP", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => stateLight(widget, flight, "esp", (f, a) => a.esp, COLORS.good, (f, a) => a.esp != null) },
+	st_g_safe: { label: "G-safe", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => stateLight(widget, flight, "g-limiter", (f, a) => a.g_safe, COLORS.good, (f, a) => a.g_safe != null) },
+	st_proximity_assist: { label: "Proximity assist", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => stateLight(widget, flight, "prox", (f, a) => a.proximity_assist, COLORS.good, (f, a) => a.proximity_assist != null) },
+	st_gravity_compensation: { label: "Gravity compensation", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => stateLight(widget, flight, "gravity-generator", (f, a) => a.gravity_compensation, COLORS.good, (f, a) => a.gravity_compensation != null) },
+	st_vtol: { label: "VTOL", cols: 5, rows: 5, symbol: true, stack: [null, "text"], parts: [TEXT_OFF], html: ({ flight }, widget) => stateLight(widget, flight, "vtol", (f, a) => f.vtol != null && f.vtol !== "retracted", COLORS.accent, (f, a) => f.vtol != null) },
 	// ---- Ship systems ----
 	quantum: { label: "Quantum drive", cols: 11, rows: 5, parts: [P("text", "Destination and labels"), P("value", "Percentages")], html: info => quantumTile(info) },
-	mode: { label: "Master mode", cols: 5, rows: 5, parts: [TEXT_OFF], html: ({ ship }) => {
+	mode: { label: "Master mode", cols: 5, rows: 5, stack: [null, "text"], parts: [TEXT_OFF], html: ({ ship }, widget) => {
 		if (!ship.name) return noShip("Mode");
 		const mode = ship.mode && ship.mode.mode;
 		const color = mode === "nav" ? COLORS.accent : mode === "stealth" ? "var(--ink-muted)" : COLORS.good;
-		return `<span class="t-label">Mode</span><div class="t-big mode${ship.mode && !ship.mode.spooled ? " blink" : ""}" style="color:${color}">${mode ? mode.toUpperCase() : DASH}</div><span class="t-sub p-text">${ship.mode && !ship.mode.spooled ? "spooling…" : "master mode"}</span>`;
+		const spooling = ship.mode && !ship.mode.spooled;
+		return stacked(widget, [says(mode ? mode.toUpperCase() : DASH, color, spooling ? "blink" : ""), quiet(spooling ? "Spooling" : "Mode")]);
 	} },
 	weapons: { label: "Weapons", cols: 11, rows: 5, parts: [P("text", "Fire group"), P("count", "Ready count"), P("size", "Size"), P("name", "Names"), P("maker", "Maker", false), P("pips", "Lights")],
 		html: ({ ship, weapons }) => weaponsTile(ship, weapons) },
@@ -327,26 +342,35 @@ export const TILES = {
 		return `<span class="t-label">Warnings</span><div class="t-lights">${LIGHTS.map(([id, short]) => lightChip(ship, id, short)).join("")}</div>`;
 	} },
 	// ---- Performance (needs the game's telemetry debug info) ----
-	performance: { label: "Game performance", cols: 11, rows: 5, parts: [P("text", "Caption"), P("details", "Details")], html: ({ performance: p }) => !p ? debugOff("Performance") :
-		`<span class="t-label">Performance</span><div class="t-row"><div class="t-mini"><span class="t-big" style="color:${p.fps >= 50 ? COLORS.good : p.fps >= 25 ? COLORS.warn : COLORS.bad}">${num(p.fps)}</span><span class="t-sub p-text">FPS</span></div><div class="t-stats p-details"><span>Frame ${num(p.frame_ms, 1)} ms</span><span>CPU ${num(p.main_ms, 1)} ms</span><span>GPU ${num(p.gpu_ms, 1)} ms</span></div></div>` },
-	network: { label: "Network", cols: 11, rows: 5, parts: [P("text", "Caption"), P("details", "Details")], html: ({ performance: p }) => !p ? debugOff("Network") :
-		`<span class="t-label">Network</span><div class="t-row"><div class="t-mini"><span class="t-big" style="color:${p.ping_ms == null ? "var(--ink)" : p.ping_ms < 60 ? COLORS.good : p.ping_ms < 120 ? COLORS.warn : COLORS.bad}">${num(p.ping_ms)}</span><span class="t-sub p-text">ms ping</span></div><div class="t-stats p-details"><span>↓ ${rate(p.in_bps)}</span><span>↑ ${rate(p.out_bps)}</span><span>Loss ${num(p.loss_percent, 1)} %</span></div></div>` },
-	server: { label: "Server", cols: 11, rows: 5, parts: [P("text", "Caption"), P("details", "Details")], html: ({ performance: p }) => !p ? debugOff("Server") :
-		`<span class="t-label">Server</span><div class="t-row"><div class="t-mini"><span class="t-big" style="color:${p.server_fps == null ? "var(--ink)" : p.server_fps >= 15 ? COLORS.good : p.server_fps >= 8 ? COLORS.warn : COLORS.bad}">${num(p.server_fps)}</span><span class="t-sub p-text">server FPS</span></div><div class="t-stats p-details"><span>Hitches ${num(p.hitches)}</span><span>Slowest ${num(p.server_max_ms)} ms</span><span class="t-shard">${esc(p.shard || DASH)}</span></div></div>` },
-	vram: { label: "Video memory", cols: 5, rows: 5, parts: [SYMBOL, VALUE, P("text", "Budget")], html: ({ performance: p }) => !p ? debugOff("VRAM") :
-		small("VRAM", p.vram_budget_mb ? p.vram_used_mb / p.vram_budget_mb : null, p.vram_budget_mb && p.vram_used_mb / p.vram_budget_mb > 0.9 ? COLORS.bad : COLORS.accent, "power", p.vram_used_mb == null ? DASH : `${num(p.vram_used_mb / 1024, 1)} GB`, { sub: p.vram_budget_mb ? `of ${num(p.vram_budget_mb / 1024, 1)} GB` : "" }) },
-	light_pwr: { label: "Warning: Power", cols: 5, rows: 5, html: ({ ship }) => lightTile(ship, "pwr", "PWR", "Power") },
-	light_wpn: { label: "Warning: Weapons", cols: 5, rows: 5, html: ({ ship }) => lightTile(ship, "wpn", "WPN", "Weapons") },
-	light_thr: { label: "Warning: Thrusters", cols: 5, rows: 5, html: ({ ship }) => lightTile(ship, "thr", "THR", "Thrusters") },
-	light_shld: { label: "Warning: Shields", cols: 5, rows: 5, html: ({ ship }) => lightTile(ship, "shld", "SHLD", "Shields") },
-	light_cool: { label: "Warning: Cooling", cols: 5, rows: 5, html: ({ ship }) => lightTile(ship, "cool", "COOL", "Cooling") },
-	light_qdrv: { label: "Warning: Quantum drive", cols: 5, rows: 5, html: ({ ship }) => lightTile(ship, "qdrv", "QDRV", "Quantum drive") },
-	light_radr: { label: "Warning: Radar", cols: 5, rows: 5, html: ({ ship }) => lightTile(ship, "radr", "RADR", "Radar") },
-	light_prox: { label: "Warning: Proximity", cols: 5, rows: 5, html: ({ ship }) => lightTile(ship, "prox", "PROX", "Proximity") },
-	light_hit: { label: "Warning: Hit", cols: 5, rows: 5, html: ({ ship }) => lightTile(ship, "hit", "HIT", "Hit") },
-	light_misl: { label: "Warning: Missile", cols: 5, rows: 5, html: ({ ship }) => lightTile(ship, "misl", "MISL", "Missile") },
+	performance: { label: "Game performance", cols: 11, rows: 5, stack: [null, "text"], parts: [P("text", "Caption"), P("details", "Frame times"), P("graph", "Graph", false), P("high", "Highest", false), P("low", "Lowest", false), P("low1", "1% low", false)],
+		html: ({ performance: p, fps_graph }, widget) => {
+			if (!p) return debugOff("Performance");
+			const on = shows(widget), seconds = fpsSeconds(widget), data = fps_graph || fpsData, wanted = on("graph") || on("high") || on("low") || on("low1");
+			if (wanted && !fps_graph) fpsData.want();
+			const now = data.now || 0, seen = wanted && fpsStats(data.samples, now - seconds) || {}, ms = value => `${num(value, 1)} ms`;
+			const rows = [["high", "High"], ["low", "Low"], ["low1", "1% low"]].filter(([key]) => on(key)).map(([key, name]) => [name, num(seen[key]), key, 3]);
+			const asked = rows.length;
+			if (on("details")) rows.push(["Frame", ms(p.frame_ms), "details", 7], ["CPU", ms(p.main_ms), "details", 7], ...(p.gpu_ms == null ? [] : [["GPU", ms(p.gpu_ms), "details", 7]]));
+			return factTile(widget, num(p.fps), p.fps >= 50 ? COLORS.good : p.fps >= 25 ? COLORS.warn : COLORS.bad, "FPS", rows, on("graph") ? box => fpsLine({ ...box, data: { now, samples: data.samples }, seconds }) : null, asked);
+		} },
+	network: { label: "Network", cols: 11, rows: 5, stack: [null, "text"], parts: [P("text", "Caption"), P("details", "Details")], html: ({ performance: p }, widget) => !p ? debugOff("Network") :
+		factTile(widget, num(p.ping_ms), p.ping_ms == null ? null : p.ping_ms < 60 ? COLORS.good : p.ping_ms < 120 ? COLORS.warn : COLORS.bad, "Ping", shows(widget)("details") ? [["↓", rate(p.in_bps), "details"], ["↑", rate(p.out_bps), "details"], ["Loss", `${num(p.loss_percent, 1)} %`, "details"]] : []) },
+	server: { label: "Server", cols: 11, rows: 5, stack: [null, "text"], parts: [P("text", "Caption"), P("details", "Details")], html: ({ performance: p }, widget) => !p ? debugOff("Server") :
+		factTile(widget, num(p.server_fps), p.server_fps == null ? null : p.server_fps >= 15 ? COLORS.good : p.server_fps >= 8 ? COLORS.warn : COLORS.bad, "Server", shows(widget)("details") ? [["Hitches", num(p.hitches), "details"], ["Slowest", `${num(p.server_max_ms)} ms`, "details"], ["Shard", esc(p.shard || DASH), "details"]] : []) },
+	vram: { label: "Video memory", cols: 5, rows: 5, stack: ["icon", "value", "text"], parts: [SYMBOL, VALUE, P("text", "Budget")], html: ({ performance: p }, widget) => !p ? debugOff("VRAM") :
+		small(widget, p.vram_budget_mb ? p.vram_used_mb / p.vram_budget_mb : null, p.vram_budget_mb && p.vram_used_mb / p.vram_budget_mb > 0.9 ? COLORS.bad : COLORS.accent, "power", p.vram_used_mb == null ? DASH : `${num(p.vram_used_mb / 1024, 1)} GB`, { sub: p.vram_budget_mb ? `of ${num(p.vram_budget_mb / 1024, 1)} GB` : "" }) },
+	light_pwr: { label: "Warning: Power", cols: 5, rows: 5, symbol: true, stack: [null], html: ({ ship }, widget) => lightTile(widget, ship, "pwr", "PWR", "Power") },
+	light_wpn: { label: "Warning: Weapons", cols: 5, rows: 5, symbol: true, stack: [null], html: ({ ship }, widget) => lightTile(widget, ship, "wpn", "WPN", "Weapons") },
+	light_thr: { label: "Warning: Thrusters", cols: 5, rows: 5, symbol: true, stack: [null], html: ({ ship }, widget) => lightTile(widget, ship, "thr", "THR", "Thrusters") },
+	light_shld: { label: "Warning: Shields", cols: 5, rows: 5, symbol: true, stack: [null], html: ({ ship }, widget) => lightTile(widget, ship, "shld", "SHLD", "Shields") },
+	light_cool: { label: "Warning: Cooling", cols: 5, rows: 5, symbol: true, stack: [null], html: ({ ship }, widget) => lightTile(widget, ship, "cool", "COOL", "Cooling") },
+	light_qdrv: { label: "Warning: Quantum drive", cols: 5, rows: 5, symbol: true, stack: [null], html: ({ ship }, widget) => lightTile(widget, ship, "qdrv", "QDRV", "Quantum drive") },
+	light_radr: { label: "Warning: Radar", cols: 5, rows: 5, symbol: true, stack: [null], html: ({ ship }, widget) => lightTile(widget, ship, "radr", "RADR", "Radar") },
+	light_prox: { label: "Warning: Proximity", cols: 5, rows: 5, symbol: true, stack: [null], html: ({ ship }, widget) => lightTile(widget, ship, "prox", "PROX", "Proximity") },
+	light_hit: { label: "Warning: Hit", cols: 5, rows: 5, symbol: true, stack: [null], html: ({ ship }, widget) => lightTile(widget, ship, "hit", "HIT", "Hit") },
+	light_misl: { label: "Warning: Missile", cols: 5, rows: 5, symbol: true, stack: [null], html: ({ ship }, widget) => lightTile(widget, ship, "misl", "MISL", "Missile") },
 	// ---- Panels drawn by the design (gauges.js) ----
-	gmeter: { label: "G meter", cols: 8, rows: 8, parts: [VALUE, P("text", "Unit"), P("peak", "Peak"), P("history", "History")], html: ({ flight }) => {
+	gmeter: { label: "G meter", cols: 8, rows: 8, parts: [VALUE, P("text", "Unit"), P("peak", "Peak"), { ...P("history", "History"), design: "terminal" }], html: ({ flight }) => {
 		if (!flight) return noShip("G");
 		const g = flight.g;
 		if (g != null && Date.now() - G_HISTORY.at > 450) { G_HISTORY.at = Date.now(); G_HISTORY.values = [...G_HISTORY.values, Math.max(0, g) / 10].slice(-20); }
@@ -369,6 +393,11 @@ export const TILES = {
 		const { width, height } = innerSize(widget);
 		return drawGraph({ width, height, data, options, icon, hover: GRAPH_HOVER.id === widget.id ? GRAPH_HOVER.at : null,
 			show: Object.fromEntries(GRAPH_PARTS.map(part => [part.key, partShown(widget, part)])) });
+	} },
+	flight_display: { label: "Flight display", cols: 17, rows: 17, parts: DISPLAY_PARTS, html: ({ flight, ship }, widget) => {
+		if (!flight) return noShip("Flight display");
+		return drawDisplay({ ...innerSize(widget), flight, ship, options: displayOptions(widget), icon, memory: DISPLAY_MEMORY[widget.id] || (DISPLAY_MEMORY[widget.id] = {}),
+			show: Object.fromEntries(DISPLAY_PARTS.map(part => [part.key, partShown(widget, part)])) });
 	} },
 	// Counted by the server (activity.js); as many lines as the tile has room for.
 	activity: { label: "Activity", cols: 17, rows: 11, parts: ACTIVITY_PARTS, html: (info, widget) => {
@@ -420,8 +449,8 @@ export const TILES = {
 	// A tap opens the number pad (scan-entry.js).
 	scan: { label: "Scan signature", cols: 11, rows: 5, parts: [SYMBOL, VALUE, P("others", "Other matches"), P("text", "Name")], html: ({ scan }) => {
 		const { title, main, more } = scan ? scanText(scan) : { title: "", main: "", more: [] };
-		return `<div class="t-scan" data-scan-entry><span class="t-label p-text">Scan signature</span><div class="t-row"><span class="p-icon">${icon("scanning", scan ? COLORS.accent : "var(--ink-subtle)", 30)}</span><div class="t-scan-body">
-			<div class="t-scan-main"${main ? "" : ' style="color:var(--ink-subtle)"'}>${esc(main || (scan ? "Unknown" : "No scan"))}</div><div class="t-sub p-value">${title}</div><div class="t-sub p-others">${esc(more.join(" · "))}</div></div></div></div>`;
+		return `<div class="t-scan" data-scan-entry><span class="t-label">Scan signature</span><div class="t-row"><span class="p-icon">${icon("scanning", scan ? COLORS.accent : "var(--ink-subtle)", 30)}</span><div class="t-scan-body">
+			<div class="t-scan-main p-text"${main ? "" : ' style="color:var(--ink-subtle)"'}>${esc(main || (scan ? "Unknown" : "No scan"))}</div><div class="t-sub p-value">${title}</div><div class="t-sub p-others">${esc(more.join(" · "))}</div></div></div></div>`;
 	} },
 	rock: { label: "Rock", cols: 11, rows: 5, parts: [P("text", "Names")], html: ({ rock }) => {
 		if (!rock) return `<div class="t-row"><span class="p-icon">${icon("mining", "var(--ink-subtle)", 30)}</span><div class="t-scan-main" style="color:var(--ink-subtle)">No rock</div></div>`;
@@ -431,7 +460,7 @@ export const TILES = {
 	// One beat per heartbeat: the line slides by one beat length, so its start and end meet.
 	heart_monitor: { label: "Heart monitor", cols: 17, rows: 5, parts: [VALUE, P("text", "Text")], html: ({ you }) => {
 		const bpm = you.heart_rate;
-		return `<div class="g-heart beat" style="--beat:${bpm ? (60 / bpm).toFixed(3) : 1}s;--hr:${heartColor(bpm)}"><svg width="250" height="64" viewBox="0 0 250 64" aria-hidden="true"><path class="g-pulse${bpm ? "" : " still"}" d="${bpm ? HEART_LINE : "M0 40H360"}" fill="none" stroke="var(--hr)" stroke-width="2.4" stroke-linejoin="round"/></svg><div><div class="t-big p-value" style="color:var(--hr)">${bpm ? Math.round(bpm) : DASH}</div><div class="t-sub p-text">bpm</div></div></div>`;
+		return `<div class="g-heart beat" style="--beat:${bpm ? (60 / bpm).toFixed(3) : 1}s;--hr:${heartColor(bpm)}"><svg width="250" height="64" viewBox="0 0 250 64" preserveAspectRatio="xMinYMid slice" aria-hidden="true"><path class="g-pulse${bpm ? "" : " still"}" d="${bpm ? HEART_LINE : "M0 40H360"}" fill="none" stroke="var(--hr)" stroke-width="2.4" stroke-linejoin="round"/></svg><div><div class="t-big p-value" style="color:var(--hr)">${bpm ? Math.round(bpm) : DASH}</div><div class="t-sub p-text">bpm</div></div></div>`;
 	} },
 	condition: { label: "Condition", cols: 8, rows: 8, parts: [VALUE, P("text", "Names")], html: ({ you }) => `<div class="g-box" data-grow="2">${levelBar("Health", you.health, levelColor(you.health, COLORS.good))}${levelBar("Oxygen", you.oxygen, levelColor(you.oxygen))}${levelBar("Food", you.hunger, levelColor(you.hunger))}${levelBar("Water", you.thirst, levelColor(you.thirst))}</div>` },
 	climate: { label: "Temperatures", cols: 11, rows: 5, parts: [VALUE, P("text", "Names and units")], html: ({ you }) => {
@@ -456,20 +485,20 @@ function cruiseBadge(color, size) {
 	return `<span class="t-cruise" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.72)}px">${icon("cruise", color, size)}<b>C</b></span>`;
 }
 
+/** A warning light as large as the main zone (stack.js) lets it be. */
+const lightBadge = (short, look, size) => `<span class="t-light big ${look}" style="font-size:${Math.round(size * (getDesign() === "holo" ? 0.23 : 0.27) * 10) / 10}px">${short}</span>`;
+
 /** Proximity assist has no game icon: a PROX badge like the warning lights (green outline on, dim off). */
-function proxBadge(on, small) {
-	return `<span class="t-light ${on ? "nominal" : "off"}${small ? " tiny" : " big"}">PROX</span>`;
+function proxBadge(on, small, size = 0) {
+	return small ? `<span class="t-light ${on ? "nominal" : "off"} tiny">PROX</span>` : lightBadge("PROX", on ? "nominal" : "off", size);
 }
 
 /** One flight state as a light: icon and name in colour while the state is on, dim while off. */
-function stateLight(flight, label, iconName, isOn, color, has) {
+function stateLight(widget, flight, iconName, isOn, color, has) {
+	const label = TILES[widget.tile].label;
 	if (!flight) return noShip(label);
-	const assists = flight.assists || {};
-	const available = has(flight, assists);
-	const on = available && Boolean(isOn(flight, assists));
-	const tint = on ? color : "var(--surface-3)";
-	const symbol = iconName === "prox" ? proxBadge(on, false) : icon(iconName, tint, 56);
-	return `<span class="t-label">${label}</span><div class="t-state ${on ? "on" : "off"}${available ? "" : " na"}" style="--c:${color}">${symbol}<span class="t-sub p-text">${label}</span></div>`;
+	const assists = flight.assists || {}, available = has(flight, assists), on = available && Boolean(isOn(flight, assists));
+	return stacked(widget, [symbol(size => iconName === "prox" ? proxBadge(on, false, size / 0.86) : icon(iconName, on ? color : "var(--surface-3)", size)), quiet(label, on ? color : null, on ? "strong" : "")]);
 }
 
 /** Helmet state from the air and blood oxygen (see the helmet tile). */
@@ -494,11 +523,13 @@ const GEAR = {
 };
 const G_HISTORY = { at: 0, values: [] };  // the last G values, for the designs that write a history line
 export const graphData = new GraphData(() => api("/api/graph"));
+export const fpsData = new GraphData(() => api("/api/graph/fps"));
 export const activityData = new ActivityData(() => api("/api/activity"));
 /** The graph pointed at: its widget and the place across it (0..1). */
 export const GRAPH_HOVER = { id: null, at: 0 };
 /** The room for a tile's content in px, for drawings that fill it (.tile-fit's edges and the border). */
 const innerSize = widget => ({ width: Math.floor(widget.colspan * GRID - 14), height: Math.floor(widget.rowspan * GRID - 14) });
+const DISPLAY_MEMORY = {};  // widget id -> the scales in use and the warning (flight-display.js)
 const SPEED_STEPS = [250, 500, 1000, 1500, 2000], SPEED_SCALE = { key: null, max: 0 };
 const still = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 /** Seconds for the slowly turning rings of the hologram dials; stands still with reduced motion. */
@@ -507,7 +538,7 @@ const ringTime = () => still && still.matches ? 0 : Date.now() / 1000 % 3600;
 const HEART_LINE = "M0 40" + [0, 90, 180, 270].map(x => `H${x + 28}l6 0 5 -26 6 44 5 -30 5 12H${x + 90}`).join("");
 const cellHtml = (label, value, color = "") => `<div class="g-cell"><span class="p-text">${label}</span><b${color ? ` style="color:${color}"` : ""}>${value}</b></div>`;
 /** Tiles whose values move all the time: drawn with every frame the game sends (twenty a second) instead of four times. */
-export const FAST_TILES = new Set(["gmeter", "speed_dial", "compass", "altitude", "flight", "quantum", "landing", "boost"]);
+export const FAST_TILES = new Set(["flight_display", "gmeter", "speed_dial", "compass", "altitude", "flight", "quantum", "landing", "boost"]);
 const CM_FULL = {};  // "<ship>:<decoy|noise>" -> most charges seen (the game sends no maximum)
 const SHIELD_FACE_NAMES = { 1: ["Shields"], 2: ["Front", "Back"], 4: ["Front", "Back", "Left", "Right"] };
 const QT_DEST = { name: null };  // last quantum target name seen (see quantumTile)
@@ -538,14 +569,14 @@ function lightChip(ship, id, short) {
 	return `<div class="t-light ${light.state || "none"}${light.flashing ? " flash" : ""}">${short}</div>`;
 }
 
-function lightTile(ship, id, short, label) {
+function lightTile(widget, ship, id, short, label) {
 	if (!ship.name) return noShip(label);
 	const light = lightState(ship, id);
-	return `<span class="t-label">${label}</span><div class="t-light big ${light.state || "none"}${light.flashing ? " flash" : ""}">${short}</div>`;
+	return stacked(widget, [drawn(size => lightBadge(short, (light.state || "none") + (light.flashing ? " flash" : ""), size))]);
 }
 
 function debugOff(label) {
-	return `<span class="t-label">${label}</span><span class="t-sub">Turn on the game's telemetry debug info to see this</span>`;
+	return `<span class="t-label">${label}</span><span class="t-sub no-ship">Turn on the game's telemetry debug info to see this</span>`;
 }
 
 function rate(bps) {
@@ -724,8 +755,8 @@ function hitShip(ship, c, size) {
 }
 
 /** Radar sweep: grey when clear, amber when targeted, red and pulsing under fire. */
-function radarSvg(color, pulse) {
-	return `<svg class="p-icon${pulse ? " flash" : ""}" width="40" height="40" viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="${color}" stroke-width="2.6">
+function radarSvg(color, pulse, size) {
+	return `<svg class="p-icon${pulse ? " flash" : ""}" width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="${color}" stroke-width="2.6">
 		<circle cx="24" cy="24" r="19"/><circle cx="24" cy="24" r="11" stroke-opacity=".6"/><path d="M24 24 L37 11" stroke-linecap="round"/><circle cx="31" cy="15" r="2.6" fill="${color}" stroke="none"/></svg>`;
 }
 
@@ -773,7 +804,7 @@ export const TILE_GROUPS = {
 	You: ["position", "vitals", "health", "health_big", "heart", "heart_big", "food", "water", "oxygen", "helmet", "intox", "body_temp", "heart_monitor", "condition"],
 	Environment: ["outside_temp", "air", "pressure", "gravity", "radiation", "air_big", "climate"],
 	Ship: ["combat", "combat_alert", "hit_alert", "hull", "shield_total", "shields", "fuel", "hydrogen_fuel", "quantum_fuel", "quantum", "mode", "weapons", "countermeasures", "systems", "shield_rings", "fuel_tanks", "boost"],
-	Flight: ["flight", "graph", "gmeter", "speed_dial", "compass", "altitude", "landing", "gear", "coupled", "cruise", "flight_assists", "st_gear_down", "st_gear_up", "st_gear_moving", "st_landed",
+	Flight: ["flight", "flight_display", "graph", "gmeter", "speed_dial", "compass", "altitude", "landing", "gear", "coupled", "cruise", "flight_assists", "st_gear_down", "st_gear_up", "st_gear_moving", "st_landed",
 		"st_coupled_on", "st_decoupled", "st_esp", "st_g_safe", "st_proximity_assist", "st_gravity_compensation", "st_vtol"],
 	Warnings: ["warnings", "light_pwr", "light_wpn", "light_thr", "light_shld", "light_cool", "light_qdrv", "light_radr", "light_prox", "light_hit", "light_misl"],
 	Performance: ["performance", "network", "server", "vram"],
@@ -794,6 +825,8 @@ export function tileHtml(id, info, widget = { tile: id, colspan: 11, rowspan: 5,
 }
 
 
+/** The tiles of a custom tile as they are drawn: those in one row on the same lines. */
+export const alignParts = parts => lineUp(parts, TILES);
 /** A tile's usual size in cells, for combined tiles (combo.js). */
 export const usualSize = id => ({ w: TILES[id] ? TILES[id].cols : 5, h: TILES[id] ? TILES[id].rows : 5 });
 export const labelOf = id => TILES[id] ? TILES[id].label : id;
@@ -861,7 +894,7 @@ function takeValues(old, next) {
 			if (node.nodeValue !== from.nodeValue) node.nodeValue = from.nodeValue;
 			return;
 		}
-		for (const { name } of [...node.attributes]) if (!from.hasAttribute(name)) node.removeAttribute(name);
+		for (const { name } of [...node.attributes]) if (name !== "data-out" && !from.hasAttribute(name)) node.removeAttribute(name);
 		for (const { name, value } of from.attributes) if (node.getAttribute(name) !== value) node.setAttribute(name, value);
 		takeValues(node, from);
 	});
@@ -874,20 +907,85 @@ export function tileFitHtml(html) {
 
 /** How much larger than normal a tile's content may grow, and how much of the tile it may fill. */
 const MAX_GROW = 2, FILL = 0.9;
+/** The same for every tile of a height, whatever it says: a short word isn't drawn larger than a long one. */
+const growFor = height => Math.min(MAX_GROW, height / 106 * 1.45);
+
+/** What a tile leaves out while it is too small to stay readable, the first of these first: details, further rows, then the
+ * symbol beside a value. The same for every tile; a new one built from these pieces needs nothing of its own. */
+const EXTRAS = [".p-compass", ".t-cchips", ".t-contract-meta", ".t-contract-title", ".p-others", ":is(.g-num, .g-word) ~ *", ".g-cell ~ .g-cell", ".t-fuelrow > .meter",
+	":is(.t-row:not(.spread), .t-contract) > :is(.p-icon, .ecg, .gauge, .t-hitship):not(.no-ship)", ".g-heart > svg", ".g-num small", ".t-row:not(.spread) .t-sub"];
+const READABLE = 0.8;  // no smaller than this while there is something to leave out
+
+/** Grids that may use another number of columns in a small tile. */
+const GRIDS = ":is(.t-lights, .t-chips, .t-assists, .t-hpgrid, .t-row.spread:has(> :is(.t-cm, .t-mini)))";
+function regrid(inner, measure) {
+	const grid = inner.querySelector(GRIDS);
+	if (!grid) return;
+	inner.classList.remove("regrid");
+	let best = null, scale = measure();
+	inner.classList.add("regrid");
+	const use = columns => { inner.style.setProperty("--columns", columns); inner.style.setProperty("--pair", Math.min(2, columns)); };
+	const cells = [...grid.children].filter(cell => !cell.matches(".t-hpsum") && cell.getClientRects().length).length;
+	for (let columns = Math.min(5, cells); columns; columns--) {
+		if (columns > 1 && cells % columns === 1) continue;  // one left over in a row of its own looks lost
+		use(columns);
+		const now = measure();
+		if (now > scale + 0.01) [best, scale] = [columns, now];
+	}
+	if (best) use(best);
+	else inner.classList.remove("regrid");
+}
+
+/** The parts of a drawn tile that are switched on but have no room: their keys. For the tile's settings. */
+export function leftOut(inner) {
+	const drawn = inner.querySelector("[data-left]"), keys = new Set(drawn ? drawn.dataset.left.split(" ") : []);
+	const partsOf = node => [...node.classList].filter(name => name.startsWith("p-")).map(name => name.slice(2));
+	for (const out of inner.querySelectorAll("[data-out]")) for (const node of [out, ...out.querySelectorAll('[class*="p-"]')]) for (const key of partsOf(node)) {
+		if (![...inner.querySelectorAll(`.p-${key}`)].some(one => one.getClientRects().length)) keys.add(key);
+	}
+	return [...keys];
+}
+
+/** Leave out as little as makes the content readable; returns the scale it then has. */
+function leaveOut(inner, w, h) {
+	const measure = () => Math.min(1, w / inner.scrollWidth, h / inner.scrollHeight);
+	let scale = measure();
+	if (scale >= READABLE) return scale;
+	inner.classList.add("crowded");
+	regrid(inner, measure);
+	scale = measure();
+	const out = [];
+	for (const extra of EXTRAS.flatMap(kind => [...inner.querySelectorAll(kind)].reverse())) {
+		if (scale >= READABLE) break;
+		if (!extra.getClientRects().length) continue;  // switched off, or left out with what is around it
+		extra.dataset.out = "";
+		out.push(extra);
+		scale = measure();
+	}
+	for (const extra of out.reverse()) {  // back in with what didn't matter, the more important first
+		delete extra.dataset.out;
+		if (measure() < Math.min(READABLE, scale) - 0.01) extra.dataset.out = "";
+	}
+	if (out.length && scale < READABLE) regrid(inner, measure);
+	return measure();
+}
 
 /** Fit a tile's content to its tile: never cut off, and as large as the tile allows. The content is laid out
  * in a box of tile size / scale and scaled, so text and symbols change size together: down when it needs more
  * room than the tile has, up (to MAX_GROW) when it leaves room. Content that stretches to the tile's width
- * (bars, compass) leaves no room, so it keeps its size. most: the largest scale allowed. */
-export function fitTile(tile, most = Infinity) {
+ * (bars, compass) leaves no room, so it keeps its size. */
+export function fitTile(tile) {
 	const inner = tile.querySelector(":scope > .tile-fit");
 	if (!inner) return;
 	inner.style.width = inner.style.height = inner.style.transform = "";
 	inner.dataset.scale = 1;
+	inner.classList.remove("crowded", "regrid");
+	for (const extra of inner.querySelectorAll("[data-out]")) delete extra.dataset.out;
+	if (inner.querySelector(":scope > .g-stack")) return;  // made for its box (stack.js)
 	const grown = inner.querySelector("[data-grow]");  // the design's drawings may grow further
 	const w = inner.clientWidth, h = inner.clientHeight;
 	if (!w || !h) return;
-	let scale = Math.min(1, w / inner.scrollWidth, h / inner.scrollHeight);
+	let scale = leaveOut(inner, w, h);
 	if (scale > 0.995) {
 		// Fits: how much room does the content leave?
 		const box = inner.getBoundingClientRect();
@@ -898,11 +996,10 @@ export function fitTile(tile, most = Infinity) {
 			left = Math.min(left, r.left); top = Math.min(top, r.top); right = Math.max(right, r.right); bottom = Math.max(bottom, r.bottom);
 		}
 		if (!(right > left && bottom > top)) return;
-		const grow = Math.min(grown ? Number(grown.dataset.grow) : MAX_GROW, FILL * box.width / (right - left), FILL * box.height / (bottom - top));
+		const grow = Math.min(grown ? Number(grown.dataset.grow) : growFor(h), FILL * box.width / (right - left), FILL * box.height / (bottom - top));
 		if (grow < 1.03) return;
 		scale = grow;
 	}
-	scale = Math.min(scale, most);
 	for (let pass = 0; pass < 3; pass++) {  // a box of another size can wrap differently: check again
 		inner.style.width = w / scale + "px";
 		inner.style.height = h / scale + "px";

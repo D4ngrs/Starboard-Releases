@@ -1,7 +1,7 @@
 // A panel's own settings as a small window: which parts it shows, when it comes up, and its look (overlay-tiles.js says
 // what each tile offers). Used by the Overlay tab, next to its preview, and by the overlay itself in edit mode (F10).
 // Nothing native that opens a popup (no selects): the overlay window never takes the focus.
-import { LOOK_OPTIONS, offeredOptions, setOption, tileLabel, tileOptions } from "./overlay-tiles.js";
+import { isLook, offeredOptions, setOption, tileLabel, tileOptions } from "./overlay-tiles.js";
 
 function el(tag, className = "", text = "") {
 	const element = document.createElement(tag);
@@ -78,7 +78,7 @@ export function optionsPopover({ tile, opts, settings, onChange, onReset, onRemo
 		if (Object.keys(widget.opts || {}).length) head.appendChild(button("Defaults", onReset, "ghost"));
 		head.append(button("Remove", onRemove, "ghost danger"), button("Close", onClose, "ghost"));
 		pop.appendChild(head);
-		const looks = new Set(LOOK_OPTIONS), offered = offeredOptions(tile, values);
+		const offered = offeredOptions(tile, values);
 		const section = (options, label) => {
 			const toggles = options.filter(option => option.type === "toggle"), others = options.filter(option => option.type !== "toggle");
 			const lines = others.map(option => (option.type === "range" ? slider : pick)(option, values[option.key]));
@@ -86,8 +86,8 @@ export function optionsPopover({ tile, opts, settings, onChange, onReset, onRemo
 			if (lines.length) lines[0].classList.add("first");
 			pop.append(...lines);
 		};
-		section(offered.filter(option => !looks.has(option)), "Show");
-		section(offered.filter(option => looks.has(option)), "Background");
+		section(offered.filter(option => !isLook(option)), "Show");
+		section(offered.filter(isLook), "Background");
 		pop.scrollTop = at;
 	}
 	draw();

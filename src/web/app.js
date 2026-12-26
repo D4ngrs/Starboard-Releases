@@ -1,6 +1,6 @@
 // Boot: views, the connection chip and the AFK strip. Each view lives in its own module.
-import { api, connect, loadSettings, onConnection, onTelemetry, toast } from "./core.js";
-import { currentPage, initButtons, setSurface } from "./buttons.js";
+import { api, connect, loadSettings, onConnection, onTelemetry, panel, toast } from "./core.js";
+import { currentPage, initButtons, initEdited, setSurface } from "./buttons.js";
 import { THEMES, currentDesign, currentTheme, stepFrom } from "./look.js";
 import { initEditor } from "./editor.js";
 import { initOverlayTab } from "./overlay-tab.js";
@@ -248,6 +248,7 @@ function setLight(name, state, text) {
 	light.dataset.state = state;
 	document.getElementById(`light_${name}_text`).textContent = text;
 	light.title = text;
+	if (panel) return;  // no Home there
 	const chip = document.getElementById(`home_${name}`);
 	chip.dataset.state = state;
 	chip.textContent = text;
@@ -327,14 +328,32 @@ async function pollAfk() {
 	}
 }
 
+/** A part of the touchscreen window (touch-page.js): only its view, without the bars, the menu and the other sections. */
+function bootPanel() {
+	const bar = document.querySelector("#view_buttons .pagebar");
+	bar.append(document.getElementById("swipe_bar"));  // in the bar, so it takes no height
+	if (new URLSearchParams(location.search).has("status")) bar.append(document.getElementById("afk_strip"), document.getElementById("light_game"));
+	loadWordmarkFont();
+	initButtons();
+	onConnection(up => { socketUp = up; updateStatusChip(); });
+	onTelemetry(data => { lastData = data; updateStatusChip(); });
+	connect();
+	document.getElementById("view_buttons").hidden = false;
+	setSurface(panel).then(initEdited);
+	pollAfk();
+	setInterval(pollAfk, 1000);
+}
+
 async function boot() {  // the setup screen, if needed, comes before the first view
 	await loadSettings();
+	if (panel) return bootPanel();
 	initViewSwitch();
 	initHome();
 	initHomeBackground();
 	loadWordmarkFont();
 	initButtons();
 	initEditor();
+	initEdited();
 	viewHandlers.overlay = initOverlayTab(onTelemetry);
 	viewHandlers.map = initMap();
 	document.addEventListener("openmap", () => showView("map"));

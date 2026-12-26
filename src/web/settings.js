@@ -4,6 +4,7 @@ import { keyRows } from "./keys.js";
 import { DESIGNS, THEMES, applyDesign, applyTheme, currentDesign, currentTheme } from "./look.js";
 import { openLookWindow } from "./look-window.js";
 import { openScanAreas } from "./scan-areas.js";
+import { touchControls } from "./touch-screen.js";
 import { fillFirewall, initSetup, refreshSetup } from "./setup.js";
 
 const $ = id => document.getElementById(id);
@@ -243,6 +244,30 @@ function build() {
 
 	// The in-game overlay's settings live in the Overlay tab (spec 2026-12-21-overlay-setup-tab-design.md, part 5).
 
+	const touchState = el("p", "setting-status", "");
+	touchState.id = "settings_touch_state";
+	const touchScreen = el("select", "setting-select");
+	touchScreen.id = "settings_touch_screen";
+	touchScreen.dataset.key = "touch_screen";
+	touchScreen.addEventListener("change", () => save({ touch_screen: touchScreen.value }));
+	const previews = el("div", "setting-inline");
+	for (const [shape, label] of [["wide", "Wide"], ["tall", "Upright"]]) {
+		const button = el("button", "", label);
+		button.type = "button";
+		button.dataset.preview = shape;
+		button.addEventListener("click", () => previewTouch(settings.touch_preview === shape ? "" : shape));
+		previews.append(button);
+	}
+	const touchCard = named("settings_touch", section("Touchscreen window", touchState,
+		field("Open on a touchscreen", toggle("touch_window"), "Fills a second screen, such as the Corsair Xeneon Edge. The game keeps your keyboard and mouse when you tap."),
+		field("Show", choice("touch_show", [["both", "Buttons and info"], ["buttons", "Only buttons"], ["info", "Only info"]]), "Side by side and alone each keep their own layout. To change one: edit a page and pick Touchscreen."),
+		field("Screen", touchScreen),
+		field("Preview", previews, "Shows a Xeneon Edge in a window on this screen, with the demo while the game isn't running"),
+	));
+	touchCard.hidden = !touchControls();  // only the app on this PC can open it
+	right.appendChild(touchCard);
+	if (!touchCard.hidden) touchControls().onState(fillTouch);
+
 	const lanState = el("p", "setting-status", "");
 	lanState.id = "settings_lan_state";
 	const lanLink = el("div", "setting-inline");
@@ -260,6 +285,49 @@ function build() {
 
 	view.appendChild(grid);
 	initSetup(left, right);
+}
+
+/** The touchscreen card: the connected screens to choose from, and why the window isn't there. */
+function fillTouch(state) {
+	const select = $("settings_touch_screen");
+	if (!select || !state) return;
+	settings.touch_preview = state.preview;  // while it is open the pages can be edited for it (editor.js)
+	for (const button of document.querySelectorAll("#settings_touch [data-preview]")) button.setAttribute("aria-pressed", String(button.dataset.preview === state.preview));
+	if (!state.preview && previewDemo) {
+		previewDemo = false;
+		if (lastData && lastData.demo) playDemo(false);
+	}
+	select.textContent = "";
+	select.add(new Option("Xeneon Edge (found by itself)", "auto"));
+	for (const { id, name, width, height } of state.screens) select.add(new Option(`${name}, ${width} × ${height}`, id));
+	const chosen = settings.touch_screen || "auto";
+	if (![...select.options].some(option => option.value === chosen)) select.add(new Option("Screen not connected", chosen));
+	select.value = chosen;
+	const missing = chosen === "auto" ? state.screens.length ? "No Xeneon Edge found. Pick a screen below." : "No second screen found" : "The chosen screen isn't connected";
+	$("settings_touch_state").textContent = state.open ? "Open" : state.on && !state.size ? missing : state.edge ? "Off · Xeneon Edge found" : "Off";
+}
+
+let previewDemo = false;  // the demo was started for the preview, so it ends with it
+const playDemo = on => api("/api/demo", { method: "POST", body: { on } }).catch(error => toast(error.message));
+
+/** A Xeneon Edge in a window, for those without one. Nothing from the game: the demo plays in it. */
+async function previewTouch(shape) {
+	try {
+		if (shape && lastData && !lastData.demo && !lastData.game.startsWith("GAME_STATE_")) {
+			await playDemo(true);
+			previewDemo = true;
+		}
+		fillTouch(await touchControls().preview(shape));
+	} catch (error) {
+		toast(error.message);
+	}
+}
+
+async function applyTouch() {
+	if (!touchControls()) return;
+	try {
+		fillTouch(await touchControls().apply());
+	} catch (error) { /* an older app around this page */ }
 }
 
 function fillLanLink() {
@@ -323,6 +391,7 @@ export function fill() {
 	$("settings_lan_state").textContent = lan;
 	fillLanLink();
 	fillFirewall();
+	applyTouch();
 	fillHistory();
 	fillConnection();
 }

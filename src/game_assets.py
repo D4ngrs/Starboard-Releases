@@ -171,6 +171,17 @@ def gear_variants(out):
 	(out / "landing-gear-up.svg").write_text(svg.replace(arrow.group(0), f'<g transform="translate(0 {flip:g}) scale(1 -1)">{arrow.group(0)}</g>'), encoding="utf-8")
 
 
+def fit_mobiglas(out):
+	"""The game's mobiGlas icon is a small drawing in the corner of a huge frame: frame just the drawing. Also run at every
+	start, for icons that were extracted before this."""
+	icon = out / "mobiglas.svg"
+	if not icon.exists():
+		return
+	svg = icon.read_text(encoding="utf-8")
+	if 'viewBox="0 0 640 640"' in svg:
+		icon.write_text(svg.replace('viewBox="0 0 640 640"', 'viewBox="45 56 73 73"').replace('overflow="visible"', ""), encoding="utf-8")
+
+
 # The visor status panel (the overlay's panel): its shape, and the lit base per style (default + maker variants).
 VISOR_FILL = "data\\ui\\textures\\vector\\h_hudscreens\\visor\\sc\\default\\pu_generic_visor_status_widget_fill_1.svg"
 VISOR_BASES = {
@@ -228,6 +239,7 @@ def extract(p4k, out, progress=None):
 				progress(done, total)
 		missing += visor_parts(handle, entries, out)
 	gear_variants(out)
+	fit_mobiglas(out)
 	if progress:
 		progress(total, total)
 	return missing

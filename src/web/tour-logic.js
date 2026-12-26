@@ -1,9 +1,9 @@
 // The tour's steps and geometry, pure (tests/js/look.test.mjs); shown by tour.js.
 
 /** The last version with big changes. Raise it with the next one and rewrite newsSteps(): after the update the short tour opens once. */
-export const NEWS = "0.5";
+export const NEWS = "0.6";
 /** Its new tiles: first in their lists, marked "New". */
-export const NEW_TILES = { info: ["graph", "activity", "map"], overlay: ["graph", "performance", "network", "vram"] };
+export const NEW_TILES = { info: ["flight_display"], overlay: ["flight_display"] };
 /** The tiles' ids with the new ones first. */
 export const newFirst = (ids, list) => [...NEW_TILES[list].filter(id => ids.includes(id)), ...ids.filter(id => !NEW_TILES[list].includes(id))];
 
@@ -29,15 +29,14 @@ const forDevice = (steps, phone) => steps.filter(step => !phone || !step.desktop
 export function newsSteps(phone) {
 	return forDevice([
 		{ view: "home", targets: phone ? ["#sidebar"] : ["#nav_open", ".view-steps"], title: `New in Starboard ${NEWS}`,
-			text: "Two new sections, Map and History, and a lot of new tiles. Here are the big changes in a minute." },
-		MAP,
-		HISTORY,
+			text: "A window for a second touchscreen, a Flight display and custom tiles that are easier to build. Here are the big changes in a minute." },
+		{ view: "settings", targets: ["#settings_touch"], desktop: true, title: "Touchscreen window",
+			text: "Buttons, info or both side by side on a second screen such as the Corsair Xeneon Edge. Taps there don't take you out of the game. No such screen? Preview shows it in a window." },
+		{ view: "info", edit: true, live: NEW_TILES.info, targets: ["#library .tile.new"], desktop: true, title: "Flight display",
+			text: "Speed, altitude and heading on scales around the horizon, with a “Too low” warning. In the list it is marked “New”." },
+		{ view: "overlay", targets: ["#ovt_tiles .tile.new"], title: "In the overlay too",
+			text: "The Flight display also lies over the game, marked “New” in the list. Game performance can now show a graph with the highest, lowest and 1% low FPS." },
 		CUSTOM,
-		{ view: "info", edit: true, live: NEW_TILES.info, targets: ["#library .tile.new"], desktop: true, title: "New info tiles",
-			text: "Flight graph draws your speed, altitude and more over time. Activity lists your kills, contracts, jumps and money. Map is a small version of the new section. In the list they are marked “New”." },
-		{ view: "overlay", targets: ["#ovt_tiles .tile.new"], title: "New overlay tiles",
-			text: "A small live Flight graph, Game performance, Network and Video memory, marked “New” in the list. Panels can also be much narrower now: their values move into rows." },
-		KEYS,
 		{ view: "settings", targets: ["#settings_tour"], title: "That's it",
 			text: "The full tour of Starboard starts here, at any time. This short one and the full list of changes are under “What's new”. Fly safe!" },
 	], phone);

@@ -11,7 +11,7 @@ OVERLAY_PREFIX = "overlay:"
 # Their names, groups, widths and settings: src/web/overlay-tiles.js (tests/test_overlay_pages.py keeps the two in step).
 OVERLAY_TILES = ["health", "medical", "heart", "food", "water", "supplies", "oxygen", "helmet", "body_temp", "afk",
 	"environment", "outside_temp", "air", "zone", "combat", "hull", "shields", "weapons", "warnings",
-	"flight", "graph", "landing", "changes", "gforce", "boost", "quantum", "fuel", "range", "contract", "scan", "balance", "crime", "time",
+	"flight", "graph", "flight_display", "landing", "changes", "gforce", "boost", "quantum", "fuel", "range", "contract", "scan", "balance", "crime", "time",
 	"performance", "network", "server", "vram"]
 
 SHIP_TILES = ["hull", "shields", "fuel", "afk"]

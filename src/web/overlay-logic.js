@@ -4,6 +4,7 @@ import { degrees, hoursMinutes, lingers, MODELS, SAMPLES } from "./overlay-model
 import { OVERLAY_TILES, tileOptions } from "./overlay-tiles.js";
 import { helmetLevel, pct } from "./tile-logic.js";
 import { EVENTS, sampleGraph } from "./graph.js";
+import { brief, displayValues } from "./flight-display.js";
 
 /** The visor's slant in degrees at a panel centre (x, y as screen fractions). Spec: the edge value runs from `top`
  * at the top edge to `bottom` at the bottom; it fades to level at the vertical centre line and mirrors on the right
@@ -150,6 +151,24 @@ export function bestFit(box, base, options, keep = false, now = null) {
 	return scales.reduce((best, scale, i) => scale > scales[best] * (best === start ? 1.1 : 1.001) ? i : best, start);
 }
 
+/** Room for a graph with the values, below or beside them: where it gets the most without the text losing more than a fifth.
+ * needs: as for bestFit(). Returns { content, graph }, each { x, y, w, h } in panel px, or null: then the graph is left out. */
+export function graphRoom(box, base, needs) {
+	const larger = Math.max(1, Math.min(box.w / base.w, box.h / base.h)), side = 12;
+	const scale = room => Math.max(...needs.map(need => contentScale(room, { w: room.w / larger, h: room.h / larger }, need)));
+	const least = scale(box) * 0.8;
+	let best = null;
+	for (let part = 0.3; part < 0.9; part += 0.05) {
+		const below = { content: { x: 0, y: 0, w: box.w, h: box.h * part }, graph: { x: side, y: box.h * part, w: box.w - 2 * side, h: box.h * (0.92 - part) } };
+		const beside = { content: { x: 0, y: 0, w: box.w * part, h: box.h }, graph: { x: box.w * part, y: box.h * 0.14, w: box.w * (1 - part) - side, h: box.h * 0.72 } };
+		for (const one of [below, beside]) {
+			if (one.graph.w < 60 || one.graph.h < 20 || scale(one.content) < least) continue;
+			if (!best || one.graph.w * one.graph.h > best.graph.w * best.graph.h) best = one;
+		}
+	}
+	return best;
+}
+
 /** The ways to put values into rows: { w, h, columns }, all in one row first. rooms: each value's width; more than one
  * row has columns of the same width. row: a row's height, gap and rowGap: between columns and rows. */
 export function cellRows(rooms, row, gap, rowGap) {
@@ -191,6 +210,8 @@ export function editingNow(preview, controlEditing, demo = false) {
 export const panelSlots = tile => (OVERLAY_TILES[tile] && OVERLAY_TILES[tile].slots) || 1;
 /** A panel's width in panel px: slots of the game's 123 px panel step, less the 20 px gap (1 slot = 103). */
 export const panelWidth = slots => slots * 123 - 20;
+/** A panel's height in panel px: the game's, or a tile's own multiple of it. */
+export const panelHeight = tile => 142 * ((OVERLAY_TILES[tile] && OVERLAY_TILES[tile].high) || 1);
 
 const two = n => String(n).padStart(2, "0");
 function eta(seconds) {
@@ -277,6 +298,18 @@ function graphModel(base, info, editing, o, data) {
 		return { id, at, unit, say, value: fresh ? say(last[at]) : "" };
 	});
 	return { ...base, noShip: false, hidden, empty: !lanes.length, lanes, seconds, show: o, data: { ...from, events: from.events.filter(([, kind]) => EVENTS[kind]) } };
+}
+
+// ---- Flight display ----
+
+/** What overlay-display.js draws: the scales' values and texts, and whether the ship is too low. */
+function displayModel(base, info, editing, memory, o) {
+	const live = base.noShip ? null : info.flight, flight = live || (editing ? { ...FLIGHT_SAMPLE, gear: "retracted" } : null);
+	const hidden = Boolean(!o.landed && live && live.landed && !editing);
+	if (!flight) return { ...base, empty: true, hidden };
+	const values = displayValues(flight, { unit: o.unit, warn: o.warn }, memory), say = value => value == null ? "" : brief(value).toUpperCase();
+	return { ...base, noShip: false, hidden, empty: !["speed", "altitude", "heading", "ground", "low"].some(key => o[key]), show: o, values, low: values.low,
+		speed: say(values.speed), altitude: say(values.altitude), height: say(values.ground), heading: flight.heading || 0 };
 }
 
 // ---- Landing panel ----
@@ -455,13 +488,14 @@ export function wideModel(tile, info, { editing = false, options = tileOptions(t
 	const base = { kind: tile, empty: false, noShip: false, hidden: false };
 	if (tile === "flight") return flightModel({ ...base, noShip: !ship.name }, info, editing, o);
 	if (tile === "graph") return graphModel({ ...base, noShip: !ship.name }, info, editing, o, graph);
+	if (tile === "flight_display") return displayModel({ ...base, noShip: !ship.name }, info, editing, memory, o);
 	if (tile === "landing") return landingModel({ ...base, noShip: !ship.name }, info, editing, memory, now, o);
 	if (tile === "zone") return zoneModel(base, editing, memory, now, info && info.you, o);
 	if (tile === "scan") return scanModel(base, info, editing, memory, now, o);
 	if (tile === "quantum") return quantumModel(base, info, editing, memory, o);
 	if (!MODELS[tile]) return valuesModel(tile, base, info, editing, memory, now, o);
 	const parts = from => ({ ...from, ship: (from && from.ship) || {}, you: (from && from.you) || {}, flight: (from && from.flight) || null });
-	const live = MODELS[tile](parts(info), o, memory, now);
+	const live = MODELS[tile](parts(info), o, memory, now, graph);
 	if (live && !live.hidden) return { ...base, ...live };
 	if (!editing) return { ...base, ...live, hidden: true };
 	const sample = SAMPLES[tile] && MODELS[tile](parts(SAMPLES[tile]), o, {}, now);

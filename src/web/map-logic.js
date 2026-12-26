@@ -53,32 +53,40 @@ export function shownPlaces({ places, anchor }, system, options, also = []) {
 		|| place.kind === "gateway" && options.gateways || place.kind === "station" && options.stations || wanted.has(place.id)));
 }
 
-/** Directions are real. Distances from the star are pressed together, so the inner planets don't sit on each other. */
+/** Directions are real. Distances from the star are pressed together, so the inner planets don't sit on each other.
+ * rim (the tile): the planets fill the room, and a gateway further out stands this many px from the edge instead of making all smaller. */
 const SQUEEZE = 0.6;
-export function projection(shown, { width, height, edge, side = edge, orbits = false, view = { zoom: 1, x: 0, y: 0 } }) {
-	const reach = Math.max(1, ...shown.map(({ at }) => Math.hypot(at[0], at[1])));
+export function projection(shown, { width, height, edge, side = edge, orbits = false, rim = null, view = { zoom: 1, x: 0, y: 0 } }) {
+	const inner = shown.filter(place => place.kind !== "gateway"), sized = rim != null && inner.length ? inner : shown;
+	const reach = Math.max(1, ...sized.map(({ at }) => Math.hypot(at[0], at[1])));
 	const unit = ({ at }) => { const far = Math.hypot(at[0], at[1]), by = far ? (far / reach) ** SQUEEZE / far : 0; return [at[0] * by, at[1] * by]; };
 	// As large as the places allow, and the orbits when they are drawn.
-	const units = shown.map(unit), most = i => Math.max(0.05, ...units.map(one => Math.abs(one[i])));
+	const units = sized.map(unit), most = i => Math.max(0.05, ...units.map(one => Math.abs(one[i])));
 	const orbit = orbits ? Math.max(0.05, ...shown.filter(place => place.kind === "planet").map(place => Math.hypot(...unit(place)))) : 0.05;
 	const radius = Math.max(10, Math.min((width / 2 - side) / most(0), (height / 2 - edge) / most(1), (Math.min(width, height) / 2 - 4) / orbit)) * view.zoom;
 	const centre = [width / 2 - view.x, height / 2 - view.y];
-	const at = place => { const [x, y] = unit(place); return [centre[0] + x * radius, centre[1] - y * radius]; };
+	const at = place => {
+		const [x, y] = unit(place).map(value => value * radius);
+		const keep = rim != null && place.kind === "gateway" ? Math.min(1, (width / 2 - rim) / Math.max(1, Math.abs(x)), (height / 2 - rim) / Math.max(1, Math.abs(y))) : 1;
+		return [centre[0] + x * keep, centre[1] - y * keep];
+	};
 	return { at, centre, radius };
 }
 
-/** The names, the important ones first, each where it covers nothing: below, above, right or left of its dot. Without room it stays away. */
+/** The names, the important ones first, each where it covers nothing: below, above, right or left of its dot, moved in from the edge if need be. Without room its `brief` one is tried, else it stays away. */
 export function placeNames(items, { width, height, size, blocked = [] }) {
 	const taken = [...blocked, ...items.map(({ x, y, r }) => [x - r, y - r, x + r, y + r])], made = [];
 	const free = box => box[0] >= 0 && box[1] >= 0 && box[2] <= width && box[3] <= height && !taken.some(other => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1]);
-	for (const { id, text, x, y, r, must } of items) {
+	const put = ({ id, x, y, r }, text, must) => {
 		const wide = text.length * size * 0.56, high = size * 1.1, gap = 4;
-		const spots = [[x - wide / 2, y + r + gap], [x - wide / 2, y - r - gap - high], [x + r + gap + 2, y - high / 2], [x - r - gap - 2 - wide, y - high / 2]].map(([left, top]) => [left, top, left + wide, top + high]);
+		const middle = Math.max(0, Math.min(width - wide, x - wide / 2));
+		const spots = [[middle, y + r + gap], [middle, y - r - gap - high], [x + r + gap + 2, y - high / 2], [x - r - gap - 2 - wide, y - high / 2]].map(([left, top]) => [left, top, left + wide, top + high]);
 		const box = spots.find(free) || (must ? spots[0] : null);
-		if (!box) continue;
+		if (!box) return false;
 		taken.push(box);
-		made.push({ id, text, x: (box[0] + box[2]) / 2, y: box[1] + size * 0.88 });
-	}
+		return made.push({ id, text, x: (box[0] + box[2]) / 2, y: box[1] + size * 0.88 });
+	};
+	for (const item of items) if (!(item.brief && put(item, item.text, false))) put(item, item.brief || item.text, item.must);
 	return made;
 }
 
@@ -88,8 +96,9 @@ export function mapSvg({ width, height, atlas: book, system, where, options, rou
 	const { byId, anchor } = book, mine = where && where.system === system ? where : null, jump = mine && mine.jump;
 	const paths = options.route ? route.map(ids => ids.map(anchor).filter(place => place && place.system === system)).filter(ids => ids.length > 1) : [];
 	const shown = shownPlaces(book, system, options, [selected, mine && mine.place, jump && jump.from, jump && jump.to, ...paths.flat().map(place => place.id)]);
-	const u = buttons ? 1 : Math.max(0.55, Math.min(1.1, Math.min(width, height) / 330));  // everything smaller in a tile
-	const { at, centre, radius } = projection(shown, { width, height, edge: options.names ? 34 * Math.max(0.8, u) : 20 * u, side: options.names ? Math.min(width * 0.2, 58 * Math.max(0.8, u)) : 20 * u, orbits: options.orbits, view });
+	const u = buttons ? 1 : Math.max(0.55, Math.min(1.1, Math.min(width, height) / 300));  // everything smaller in a tile
+	const room = buttons ? { edge: options.names ? 34 : 20, side: options.names ? Math.min(width * 0.2, 58) : 20 } : { edge: 15 * u, rim: 15 * u };
+	const { at, centre, radius } = projection(shown, { width, height, ...room, orbits: options.orbits, view });
 	const spot = id => { const place = id && anchor(id); return place && place.system === system ? at(place) : null; };
 	let svg = "";
 	const ring = ([x, y], r, name) => `<circle class="${name}" cx="${n(x)}" cy="${n(y)}" r="${n(r)}"/>`;
@@ -107,11 +116,11 @@ export function mapSvg({ width, height, atlas: book, system, where, options, rou
 		const dot = round ? `<circle class="map-dot" cx="${n(x)}" cy="${n(y)}" r="${n(r)}"/>` : `<path class="map-dot ${place.kind}" d="M${n(x)} ${n(y - r * 1.25)}l${n(r * 1.25)} ${n(r * 1.25)} ${n(-r * 1.25)} ${n(r * 1.25)} ${n(-r * 1.25)} ${n(-r * 1.25)}z"/>`;
 		svg += buttons ? `<g class="map-place${on ? " on" : ""}" role="button" tabindex="0" data-id="${place.id}" aria-label="${esc(place.name)}"><circle cx="${n(x)}" cy="${n(y)}" r="18" fill="transparent"/>${dot}</g>` : dot;
 		const marked = home && place === anchor(mine.place) || to && place === anchor(jump.to);
-		dots.push({ id: place.id, text: short(place.name), x, y, r: marked ? 14 * u : r + 1, must: on, rank: on ? 0 : marked ? 1 : { planet: 2, city: 3, gateway: 4 }[place.kind] || 5 });
+		dots.push({ id: place.id, text: short(place.name), brief: !buttons && place.kind === "gateway" ? place.name.replace(/ Gateway$/, "") : null, x, y, r: marked ? 14 * u : r + 1, must: on, rank: on ? 0 : marked ? 1 : { planet: 2, city: 3, gateway: 4 }[place.kind] || 5 });
 	}
 	if (now) svg += ring(now, 5 * u, "map-now");
 	if (options.names) {
-		const size = Math.round(font * Math.max(0.85, Math.min(1, u))), star = 10 * u, inside = dots.filter(({ x, y }) => x > -20 && y > -20 && x < width + 20 && y < height + 20);
+		const size = Math.round(font * Math.max(0.9, Math.min(1, u))), star = 10 * u, inside = dots.filter(({ x, y }) => x > -20 && y > -20 && x < width + 20 && y < height + 20);
 		const blocked = [[centre[0] - star, centre[1] - star, centre[0] + star, centre[1] + star]];
 		for (const { id, text, x, y } of placeNames(inside.sort((a, b) => a.rank - b.rank), { width, height, size, blocked })) {
 			svg += `<text class="${chosen && chosen.id === id ? "on" : ""}" x="${n(x)}" y="${n(y)}" font-size="${size}" text-anchor="middle">${esc(text)}</text>`;

@@ -38,7 +38,7 @@ from src.game_log import LogEvents, PlayTime, game_logs
 from src.history import Recorder, Store
 from src import star_map
 from src.activity import midnight
-from src.page_layouts import phone_layout, phone_pages_view, phone_view, save_tablet, tablet_layout
+from src.page_layouts import DEVICE_ENDINGS, TOUCH_SIZES, device_view, phone_layout, phone_view, save_tablet, tablet_layout, touch_layout
 from src.demo import Trackers, demo_afk, demo_frame, demo_history as fill_demo_history, demo_log, demo_scan
 from src.scanner import PAGES as SCAN_PAGES, PARTS as SCAN_PARTS, Scanner, scan_info, teach, try_out
 import src.config_store as config_store
@@ -126,6 +126,7 @@ latest = {
 	"seat_name": "",
 	"frozen": False,
 	"demo": False,
+	"layouts": 0,  # goes up with every saved button or info page
 }
 hud_control = {
 	"visible": True,
@@ -652,7 +653,7 @@ async def get_button_page_default(request: Request, view: str):
 
 
 def is_page_view(view):
-	return has_default_page(view) or (view.startswith(("page:", "info:")) and not view.endswith((":phone", ":phone-pages")))
+	return has_default_page(view) or (view.startswith(("page:", "info:")) and not view.endswith(DEVICE_ENDINGS))
 
 
 def stored_layout(key):
@@ -677,15 +678,29 @@ def delete_layout_key(key):
 			json.dump(layouts, layout_file, indent="\t")
 
 
+def has_screens(device):
+	"""A phone or a touchscreen: its pages are sets of their own, on screens of a fixed size."""
+	return device == "phone" or device in TOUCH_SIZES
+
+
+async def layouts_changed():
+	"""Tell the pages that a layout was saved: the touchscreen's window then loads its own again."""
+	latest["layouts"] = latest.get("layouts", 0) + 1
+	await broadcast(latest)
+
+
 def grid_for(view):
 	"""Info pages use the unit grid; button pages every cell."""
 	return INFO_GRID if view.startswith("info:") else None
 
 
 def page_for_device(view, device):
-	"""A button or info page as the device shows it. Phones have a set of their own."""
+	"""A button or info page as the device shows it. Phones and touchscreens have a set of their own."""
 	if device == "phone":
-		return phone_layout(load_layout(view), stored_layout(phone_pages_view(view)), stored_layout(phone_view(view)), grid_for(view))
+		return phone_layout(load_layout(view), stored_layout(device_view(view, "phone")), stored_layout(phone_view(view)), grid_for(view))
+	if device in TOUCH_SIZES:
+		others = [stored_layout(device_view(view, other)) for other in TOUCH_SIZES if other != device]
+		return touch_layout(tablet_layout(load_layout(view), grid_for(view)), stored_layout(device_view(view, device)), device, others, grid_for(view))
 	return tablet_layout(load_layout(view), grid_for(view))
 
 
@@ -706,10 +721,11 @@ async def post_layout(request: Request, view: str, layout: LayoutRequest, device
 	if not is_page_view(view):
 		return save_layout(layout.model_dump())
 	posted = layout.model_dump()
-	if device == "phone":
-		save_layout({"view": phone_pages_view(view), "widgets": posted["widgets"], "screens": posted["screens"] or 1})
+	if has_screens(device):
+		save_layout({"view": device_view(view, device), "widgets": posted["widgets"], "screens": posted["screens"] or 1})
 	else:
 		save_layout({**save_tablet(load_layout(view), posted), "view": view})
+	await layouts_changed()
 	return page_for_device(view, device)
 
 
@@ -723,18 +739,18 @@ def copyable(view):
 
 
 def copy_layout(source, targets, device="tablet"):
-	"""Copy an info or overlay page's layout onto other pages of the same kind; of an info page the phone's or the
-	tablet's. Not button pages: they hold different buttons per seat. Returns the views written."""
+	"""Copy an info or overlay page's layout onto other pages of the same kind; of an info page the one of the
+	device that is edited. Not button pages: they hold different buttons per seat. Returns the views written."""
 	family = copyable(source)
 	if not family:
 		raise HTTPException(status_code=404, detail="Unknown page")
-	on_phone = family == "info:" and device == "phone"
-	layout = page_for_device(source, "phone") if on_phone else load_layout(source)
+	own = family == "info:" and has_screens(device)
+	layout = page_for_device(source, device) if own else load_layout(source)
 	written = []
 	for target in dict.fromkeys(targets):
 		if target == source or copyable(target) != family:
 			continue
-		save_layout({**json.loads(json.dumps(layout)), "view": phone_pages_view(target) if on_phone else target})
+		save_layout({**json.loads(json.dumps(layout)), "view": device_view(target, device) if own else target})
 		written.append(target)
 	return written
 
@@ -742,7 +758,9 @@ def copy_layout(source, targets, device="tablet"):
 @app.post("/api/layouts/{view}/copy")
 async def post_copy_layout(request: Request, view: str, body: CopyLayoutRequest, device: str = "tablet"):
 	require_api_token(request)
-	return {"copied": copy_layout(view, body.to, device)}
+	copied = copy_layout(view, body.to, device)
+	await layouts_changed()
+	return {"copied": copied}
 
 
 @app.post("/api/layouts/{view}/reset")
@@ -752,10 +770,11 @@ async def reset_layout(request: Request, view: str, device: str = "tablet"):
 		return save_layout(default_overlay_layout(page_of(view)))
 	if not has_default_page(view):
 		raise HTTPException(status_code=404, detail="Unknown page")
-	if device == "phone":
-		delete_layout_key(phone_pages_view(view))  # filled from the tablet's page again
+	if has_screens(device):
+		delete_layout_key(device_view(view, device))  # filled from the tablet's page again
 	else:
 		save_layout(default_layout_for(view))
+	await layouts_changed()
 	return page_for_device(view, device)
 
 
@@ -821,6 +840,9 @@ class SettingsRequest(BaseModel):
 	overlay_wide_text: bool | None = None
 	screen_reading: bool | None = None
 	screen_reading_vtol: bool | None = None
+	touch_window: bool | None = None
+	touch_show: Literal["both", "buttons", "info"] | None = None
+	touch_screen: str | None = Field(default=None, max_length=40, pattern=r"^(auto|-?\d+)$")
 	history: bool | None = None
 	history_limit_mb: int | None = Field(default=None, ge=50, le=5000)
 	keys: dict[Literal["toggle", "edit", "camera"], KeyRequest | None] | None = None
@@ -934,6 +956,13 @@ async def get_graph(request: Request):
 	return (demo_recorder if latest["demo"] else recorder).recent.everything()
 
 
+@app.get("/api/graph/fps")
+async def get_fps(request: Request):
+	"""The same for the frames per second (latest["fps"])."""
+	require_api_token(request)
+	return (demo_recorder if latest["demo"] else recorder).fps.everything()
+
+
 @app.get("/api/activity")
 async def get_activity(request: Request):
 	"""Kills, contracts, jumps and money, for the Activity tile; latest["activity"] changes when there is something new."""
@@ -963,6 +992,10 @@ def read_star_map(p4k):
 
 
 def star_map_at_start():
+	try:
+		game_assets.fit_mobiglas(app_paths.assets_dir())
+	except OSError as error:
+		print(f"mobiGlas icon left as it is: {error}")
 	if star_map.load(app_paths.assets_dir()):
 		return
 	p4k = config_store.load_config().get("game_p4k")
@@ -1134,7 +1167,7 @@ async def play_demo():
 		demo_recorder.happened([(time.time(), kind, text) for kind, text in demo_log(before, seconds)])
 		before = seconds
 		demo_recorder.frame(latest, time.time(), "Demo")
-		latest["graph"] = demo_recorder.recent.news()
+		latest["graph"], latest["fps"] = demo_recorder.recent.news(), demo_recorder.fps.news()
 		latest["activity"] = demo_recorder.activity.news(time.time())
 		follow_place(demo_whereabouts)
 		await broadcast(latest)
@@ -1393,6 +1426,13 @@ async def overlay_page(request: Request):
 	return web_page("overlay.html", request)
 
 
+@app.get("/touch", response_class=HTMLResponse)
+async def touch_page(request: Request):
+	"""Buttons, info or both next to each other, for the window on a touchscreen (app/touch_window.js)."""
+	require_api_token(request)
+	return web_page("touch.html", request)
+
+
 @app.get("/web/{path:path}")
 async def web_asset(request: Request, path: str):
 	require_api_token(request)
@@ -1558,7 +1598,7 @@ async def stream_frames():
 			if not mock_mode:
 				recorder.happened(log_events.take(time.time()))
 			recorder.frame(latest, time.time(), frame.actor.state.player_name if frame.HasField("actor") else "", play_time.found)
-			latest["graph"] = recorder.recent.news()
+			latest["graph"], latest["fps"] = recorder.recent.news(), recorder.fps.news()
 			latest["activity"] = recorder.activity.news(time.time())
 			follow_place(whereabouts)
 		afk_timer.set_game_state(latest["game"], now)

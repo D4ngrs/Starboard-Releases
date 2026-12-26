@@ -1,6 +1,7 @@
 // One overlay panel: the game's visor status panel with a ring gauge, a game icon and the value in the game's font.
 // overlay-logic.js decides what it shows (panelModel); this only draws it. Look values: overlay.css.
-import { compassMarks, compassShift, bestFit, cellRows, contentScale } from "./overlay-logic.js";
+import { compassMarks, compassShift, bestFit, cellRows, contentScale, graphRoom } from "./overlay-logic.js";
+import { fpsRuns } from "./performance-tile.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const R = 66, C = 2 * Math.PI * R;  // ring radius in its 152 viewBox
@@ -130,17 +131,21 @@ function fitPanel(panel) {
 	if (panel.redraw) return panel.redraw();  // overlay-graph.js
 	const ring = !panel.classList.contains("wide");
 	if (!ring && !panel.stack) return;  // nothing written yet
-	const needs = ring ? ringNeeds(panel) : wideNeeds(panel);
-	if (!needs[0].w || !needs[0].h) return;
-	const size = `${panel.box.w} ${panel.box.h} ${needs.length} ${panel.dataset.rows || ""}`;  // another size or content: arranged afresh
-	const best = bestFit(panel.box, panel.base, needs, ring, panel.arranged === size ? panel.way : null), need = needs[best];
+	const needs = ring ? ringNeeds(panel) : wideNeeds(panel), nothing = !needs[0].w || !(needs[0].h > 0);
+	const parted = !panel.graph ? null : nothing ? { graph: { x: 12, y: panel.box.h * 0.1, w: panel.box.w - 24, h: panel.box.h * 0.8 } } : graphRoom(panel.box, panel.base, needs);
+	if (!ring) drawFps(panel, parted && parted.graph);
+	if (nothing) return;
+	const box = parted ? parted.content : panel.box, larger = Math.max(1, Math.min(panel.box.w / panel.base.w, panel.box.h / panel.base.h));
+	const base = parted ? { w: box.w / larger, h: box.h / larger } : panel.base;  // the text grows with the whole panel
+	const size = `${box.w} ${box.h} ${needs.length} ${panel.dataset.rows || ""}`;  // another size or content: arranged afresh
+	const best = bestFit(box, base, needs, ring, panel.arranged === size ? panel.way : null), need = needs[best];
 	Object.assign(panel, { arranged: size, way: best });
 	arrange(panel, need);
-	const scale = contentScale(panel.box, panel.base, need, ring) * (panel.contentSize || 1);
-	const key = `${scale.toFixed(3)} ${panel.box.w} ${panel.box.h} ${need.drawn || need.h} ${need.up || 0}`;
+	const scale = contentScale(box, base, need, ring) * (panel.contentSize || 1);
+	const key = `${scale.toFixed(3)} ${box.w} ${box.h} ${need.drawn || need.h} ${need.up || 0}`;
 	if (panel.dataset.fit === key) return;
 	panel.dataset.fit = key;
-	const body = panel.querySelector(".ov-body"), w = panel.box.w / scale, h = panel.box.h / scale;
+	const body = panel.querySelector(".ov-body"), w = box.w / scale, h = box.h / scale;
 	body.style.zoom = scale;
 	body.style.width = ring ? "" : `${w}px`;
 	const drawn = need.drawn || need.h;
@@ -148,6 +153,21 @@ function fitPanel(panel) {
 	body.style.left = ring ? `${(w - panel.base.w) / 2}px` : "0";
 	// The ring's drawing sits a little high in its panel, over the lit base; with little room left it is centred.
 	body.style.top = ring ? `${(h - panel.base.h) / 2 - need.up + (need.up ? 0 : 1) * Math.max(0, Math.min(6, (panel.base.h - h) / 4))}px` : `${(h - drawn) / 2}px`;
+}
+
+/** The frame rate's line in its part of the panel, or none. Not in the zoomed body: its line keeps its width. */
+function drawFps(panel, room) {
+	const svg = panel.querySelector(".ov-fps");
+	svg.toggleAttribute("hidden", !room);
+	if (!room) return;
+	const { data, seconds } = panel.graph;
+	Object.assign(svg.style, { left: `${room.x}px`, top: `${room.y}px`, width: `${room.w}px`, height: `${room.h}px` });
+	svg.setAttribute("viewBox", `0 0 ${room.w} ${room.h}`);
+	const foot = (room.h - 1).toFixed(1);  // 0 FPS
+	svg.innerHTML = `<path class="grid" d="M0 ${foot}H${room.w}"/>` + fpsRuns({ width: room.w, height: room.h, data, seconds }).map(run => {
+		const line = run.map(([x, y], i) => `${i ? "L" : "M"}${x} ${y}`).join("") + (run.length < 2 ? "h1" : "");
+		return `<path class="area" d="${line}V${foot}H${run[0][0]}Z"/><path class="line" d="${line}"/>`;
+	}).join("");
 }
 
 /** Put the parts where the chosen arrangement wants them. */
@@ -240,7 +260,7 @@ export function createWidePanel(widget) {
 	panel.className = "ov-panel wide";
 	panel.dataset.id = widget.id;
 	panel.dataset.tile = widget.tile;
-	panel.innerHTML = `<div class="ov-body">${WIDE_BODY}</div>
+	panel.innerHTML = `<div class="ov-body">${WIDE_BODY}</div><svg class="ov-graph ov-fps" aria-hidden="true" hidden></svg>
 		<svg class="ov-noship" viewBox="0 0 48 48" aria-hidden="true"><line x1="6" y1="42" x2="42" y2="6" stroke="#8a99a8" stroke-width="3" stroke-linecap="round"/></svg>
 		<button type="button" class="ov-remove" title="Remove" aria-label="Remove"></button>
 		<div class="ov-size" title="Drag to resize, double-click for the normal size"></div>`;
@@ -279,6 +299,7 @@ export function updateWidePanel(panel, model, font, text = true) {
 		for (const row of panel.querySelectorAll(".ov-row")) row.hidden = !rows.includes(row.dataset.row);
 	}
 	panel.style.setProperty("--gap", `${gap}px`);
+	panel.graph = model.graph || null;
 	fitPanel(panel);
 }
 

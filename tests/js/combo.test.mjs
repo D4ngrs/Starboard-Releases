@@ -1,6 +1,6 @@
 // Run by tests/test_snap_js.py with Node.
 import assert from "node:assert/strict";
-import { arrange, comboParts, extent, fill, moveInner, put, resizeInner, resizeShell, settle, shrinkBack, takeOut, tilesOf, toShell, unitSize } from "../../src/web/combo.js";
+import { arrange, comboParts, coveredBy, extent, fill, gripOf, moveInner, put, resizeInner, resizeShell, settle, shrinkBack, takeOut, tilesOf, toShell, unitSize } from "../../src/web/combo.js";
 
 const small = { w: 5, h: 5 }, wide = { w: 11, h: 5 }, labels = { food: "Food", water: "Water", location: "Location", heart_big: "Heart rate (big)" };
 const labelOf = tile => labels[tile] || tile, at = tiles => tiles.map(t => [t.x, t.y, t.w, t.h]), names = widget => widget.tiles.map(t => t.tile);
@@ -161,6 +161,26 @@ put(kept1, { tile: "food", ...small }, labelOf);
 settle(kept1, () => small);
 assert.equal(kept1.tile, "combo");
 
+// A tile in the shell's corner is sized by its own top left corner, and its bottom right one stays.
+{
+	const two = [{ tile: "contract", x: 0, y: 0, w: 11, h: 5 }, { tile: "activity", x: 0, y: 6, w: 11, h: 11 }];
+	assert.deepEqual(two.map(tile => gripOf(tile, 11, 17)), ["se", "nw"]);
+	assert.equal(gripOf({ x: 0, y: 6, w: 6, h: 11 }, 11, 17), "se");
+	assert.deepEqual(at(resizeInner(two, 1, 8, 9, 11, 17, "nw"))[1], [3, 8, 8, 9]);
+	assert.deepEqual(at(resizeInner(two, 1, 11, 20, 11, 17, "nw"))[1], [0, 5, 11, 12]);  // as far as the other one
+}
+
+// The tile a dragged one is over: under the pointer, or covered by the dragged one wherever that was grabbed.
+{
+	const spot = (item, x, y, w, h, now = {}) => ({ item, home: { x, y, w, h }, now: { x, y, w, h, ...now } });
+	const contract = spot("contract", 2, 2, 11, 5), far = spot("far", 14, 2, 11, 5, { y: 20 }), tall = { x: 2.4, y: 1.8, w: 11, h: 11 };
+	assert.equal(coveredBy({ x: 8, y: 11 }, tall, [contract, far]), "contract");  // held low, the pointer is on nothing
+	assert.equal(coveredBy({ x: 15, y: 3 }, tall, [contract, far]), "far");  // the pointer decides
+	assert.equal(coveredBy({ x: 15, y: 21 }, { ...tall, x: 40 }, [contract, far]), "far");  // where it stands now
+	assert.equal(coveredBy({ x: 2, y: 9 }, { ...tall, y: 5 }, [contract, far]), null);  // only touching it
+	assert.equal(coveredBy({ x: 1, y: 1 }, tall, []), null);
+}
+
 // Whatever is done to it, it stays tidy.
 let seed = 7;
 const any = n => (seed = seed * 16807 % 2147483647) % n;
@@ -175,7 +195,7 @@ for (let step = 0; step < 4000; step++) {
 	}
 	else if (kind === 3) fill(wild, () => small);
 	else if (kind < 8) wild.tiles = moveInner(wild.tiles, i, any(26) - 3, any(20) - 3, wild.colspan, wild.rowspan) || wild.tiles;
-	else wild.tiles = resizeInner(wild.tiles, i, any(20), any(20), wild.colspan, wild.rowspan);
+	else wild.tiles = resizeInner(wild.tiles, i, any(20), any(20), wild.colspan, wild.rowspan, any(2) ? "nw" : "se");
 	tidy(wild);
 }
 assert.ok(names(wild).length <= 8);

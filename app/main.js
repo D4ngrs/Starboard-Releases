@@ -29,6 +29,7 @@ function runApp() {
 	const { importFrom } = require("./importer.js");
 	const copies = require("./copies.js");
 	const { Updater } = require("./updater.js");
+	const { TouchWindow } = require("./touch_window.js");
 
 	const repo = path.resolve(__dirname, "..");
 	const packaged = app.isPackaged;
@@ -74,6 +75,7 @@ function runApp() {
 	let win = null;
 	let tray = null;
 	let supervisor = null;
+	let touch = null;  // the window on a touchscreen (touch_window.js)
 	let quitting = false;
 	let appLoaded = false;
 	let serverWasDown = true;  // since the last restart asked for: only a new server gets the page loaded
@@ -119,6 +121,7 @@ function runApp() {
 	}
 
 	function onState(state) {
+		if (touch) touch.setReady(state.server.status === "running");
 		if (win && !win.isDestroyed()) {
 			win.webContents.send("starboard:state", state);
 			if (state.server.status !== "running") serverWasDown = true;
@@ -170,6 +173,8 @@ function runApp() {
 		while (!quitting) {
 			const running = await backend.gameRunning();
 			if (running !== null) supervisor.setGame(running);
+			refreshToken();  // "New link", or a setting changed on another device
+			if (touch) touch.update();
 			await new Promise(resolve => setTimeout(resolve, 5000));
 		}
 	}
@@ -208,7 +213,7 @@ function runApp() {
 			if (!same(url.searchParams.get("token"))) { res.writeHead(401).end(); return; }
 			res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true, action }));
 			// reload: only the window's page (after web-only changes), no restart and so no UAC prompt for the HUD.
-			if (action === "reload") { if (win) win.webContents.reloadIgnoringCache(); return; }
+			if (action === "reload") { for (const one of [win, touch && touch.win, touch && touch.test]) if (one) one.webContents.reloadIgnoringCache(); return; }
 			setTimeout(() => quitAll({ relaunch: action === "restart" }), 100);
 		});
 		server.on("error", () => {});  // port taken: the tray menu still works
@@ -282,6 +287,9 @@ function runApp() {
 				return false;
 			}
 		});
+		handle("starboard:touchState", () => touch.state());
+		handle("starboard:touchApply", () => touch.update());
+		handle("starboard:touchPreview", shape => touch.preview(shape));
 		handle("starboard:networkAllowed", () => tasks.networkAllowed());
 		handle("starboard:allowNetwork", () => tasks.allowNetwork(backend.PORT).catch(() => false));
 		// Off by default (user); a normal login start: the app needs no admin rights.
@@ -392,6 +400,18 @@ function runApp() {
 			quitHud: () => { refreshToken(); return backend.quitHud(token); },
 			sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
 			now: () => Date.now(),
+		});
+		let touchSettings = {};
+		touch = new TouchWindow({
+			BrowserWindow, screen, preload: path.join(__dirname, "preload.js"),
+			readSettings: () => {
+				try {
+					touchSettings = JSON.parse(fs.readFileSync(path.join(dataDir, "config.json"), "utf8")) || {};
+				} catch (error) { /* no settings yet, or just being written: the last ones */ }
+				return touchSettings;
+			},
+			url: (show, preview = "") => `http://127.0.0.1:${backend.PORT}/touch?show=${encodeURIComponent(show)}${preview && `&preview=${preview}`}&token=${encodeURIComponent(token)}`,
+			changed: state => { if (win && !win.isDestroyed()) win.webContents.send("starboard:touch", state); },
 		});
 		supervisor.on("state", onState);
 		registerBridge();

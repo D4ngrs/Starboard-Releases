@@ -59,3 +59,14 @@ def test_extract_writes_icons_and_reports_progress(tmp_path):
 	assert (tmp_path / "out" / "uec.svg").read_bytes() == b"<svg/>"
 	assert game_assets.HUD_FONT_SWF in missing  # the fake has no font
 	assert calls and calls[-1][0] == calls[-1][1] and calls[-1][1] > 1
+
+
+def test_the_mobiglas_icon_is_framed_once(tmp_path):
+	icon = tmp_path / "mobiglas.svg"
+	game_assets.fit_mobiglas(tmp_path)  # not there: nothing to do
+	icon.write_text('<svg viewBox="0 0 640 640" overflow="visible"><path/></svg>', encoding="utf-8")
+	game_assets.fit_mobiglas(tmp_path)
+	framed = icon.read_text(encoding="utf-8")
+	assert 'viewBox="45 56 73 73"' in framed and "<path/>" in framed
+	game_assets.fit_mobiglas(tmp_path)
+	assert icon.read_text(encoding="utf-8") == framed

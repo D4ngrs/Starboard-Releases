@@ -322,3 +322,13 @@ def test_the_stream_feeds_it_and_the_demo_does_not(monkeypatch, recorder):
 	asyncio.run(run())
 	recorder.flush()
 	assert recorder.store.samples()
+
+
+def test_the_frame_rate_is_remembered_also_on_foot(recorder):
+	recorder.on = False
+	on_foot = payload(ship=None)
+	play(recorder, [{**on_foot, "info": {**on_foot["info"], "performance": {"fps": fps}}} for fps in (60, 0, 72.456)])
+	assert recorder.fps.everything()["samples"] == [[T0, 60], [T0 + 2, 72.46]]  # 0: not known yet
+	assert recorder.fps.news()["n"] == 2 and recorder.store.samples() == []
+	recorder.clear()
+	assert recorder.fps.everything()["samples"] == []

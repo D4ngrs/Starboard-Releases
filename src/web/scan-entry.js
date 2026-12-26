@@ -1,5 +1,6 @@
 // Typing a scan signature in by hand: a tap on the Scan signature tile. For when the screen reading is off or wrong.
-import { api, el, toast } from "./core.js";
+// Not in the touchscreen window: it never takes the keyboard.
+import { api, el, panel, toast } from "./core.js";
 
 let dialog = null, input = null;
 
@@ -40,7 +41,7 @@ function build() {
 
 document.addEventListener("click", event => {
 	const tile = event.target.closest && event.target.closest("[data-scan-entry]");
-	if (!tile || tile.closest(".editing") || !tile.closest("#canvas")) return;
+	if (panel || !tile || tile.closest(".editing") || !tile.closest("#canvas")) return;
 	if (!dialog) build();
 	input.value = "";
 	dialog.showModal();

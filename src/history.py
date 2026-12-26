@@ -258,12 +258,12 @@ class Recorder:
 
 	def __init__(self):
 		self.store = self.error = None
-		self.recent, self.activity = Recent(), Activity()
+		self.recent, self.fps, self.activity = Recent(), Recent(), Activity()  # fps: [t, frames per second], in memory only
 		self.on = True
 		self.writer = None
 		self.samples, self.events = [], []
 		self.first = self.last = self.game = None
-		self.sampled = 0.0
+		self.sampled = self.fps_at = 0.0
 		self.player = self.balance = None
 		self.ship, self.landed = Settled(2), Settled(1)
 		self._forget()
@@ -313,6 +313,7 @@ class Recorder:
 	def frame(self, payload, now, player="", game=None):
 		"""One payload of the real game. now: seconds since the epoch; game: the game_log.Session or None."""
 		self.recent.tick(now)
+		self.fps.tick(now)
 		if payload["game"] != "GAME_STATE_IN_GAME":
 			self._forget()
 			return
@@ -324,6 +325,10 @@ class Recorder:
 			self.game = game.begin if game else None
 		info = payload["info"]
 		self._sample(info["flight"], now)
+		performance = info.get("performance")
+		if performance and performance["fps"] and not 0 <= now - self.fps_at < self.SAMPLE_S - 0.01:
+			self.fps_at = now
+			self.fps.add(now, [performance["fps"]])
 		self._money(info["you"]["uec"], player, now)
 		self._travel(payload, info, now)
 		self._health(info["you"].get("state"), now)
@@ -415,6 +420,7 @@ class Recorder:
 		"""Delete everything; recording goes on with a new session."""
 		self.samples, self.events, self.first = [], [], None
 		self.recent.clear()
+		self.fps.clear()
 		self.activity.clear()
 		if self.store:
 			self.writer.submit(self.store.clear).result()

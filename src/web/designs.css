@@ -16,8 +16,8 @@ html[data-design="clean"] {
 	background: var(--l) 0 0 / 12px 1px, var(--l) 0 0 / 1px 12px, var(--l) 100% 0 / 12px 1px, var(--l) 100% 0 / 1px 12px,
 		var(--l) 0 100% / 12px 1px, var(--l) 0 100% / 1px 12px, var(--l) 100% 100% / 12px 1px, var(--l) 100% 100% / 1px 12px;
 	background-repeat: no-repeat; background-origin: border-box; }
-[data-design="clean"] :is(.t-big, .t-value, .t-hp-value, .t-wpn-count, .g-num, .g-pair b, .g-cell b) { font-weight: 400; }
-[data-design="clean"] :is(.g-num, .t-big:not(.sm)) { font-weight: 300; letter-spacing: -0.03em; }
+[data-design="clean"] :is(.g-stack .num, .t-big, .t-value, .t-hp-value, .t-wpn-count, .g-num, .g-pair b, .g-cell b) { font-weight: 400; }
+[data-design="clean"] :is(.g-stack .s-big, .g-num, .t-big:not(.sm)) { font-weight: 300; letter-spacing: -0.03em; }
 [data-design="clean"] .g-num { font-size: 46px; line-height: 1; }
 [data-design="clean"] .g-box.wide .g-num { font-size: 40px; }
 [data-design="clean"] .g-num small { letter-spacing: 0; font-size: 0.36em; }
@@ -49,7 +49,7 @@ html[data-design="terminal"] {
 [data-design="terminal"] :is(button, input, select, .widget, .card, .bar, .home-hero, .home-card, .home-card .nav-icon, .segmented, .popup, .look-window, .tour-card, .tour-light, .sidebar, .views button, .chip, .pill, .toggle, .toast, .afk-strip, .dock-hint, .copy-menu, .popover, .library, .test-bar, .t-light, .t-size, .t-cchip, .t-as, .t-pips i, .t-wpips i, .t-dot, .taps i, .light, .process-state, .setup-mark, .meter, .meter > span):not(.gauge) { border-radius: 0 !important; }
 [data-design="terminal"] :is(.light, .process-state)::before { border-radius: 0; }
 [data-design="terminal"] input.switch::after { border-radius: 0; }
-[data-design="terminal"] :is(.t-big, .t-value, .t-hp-value, .t-wpn-count, .g-num, .g-word, .g-pair b, .g-cell b) { font-weight: 400; }
+[data-design="terminal"] :is(.g-stack .num, .t-big, .t-value, .t-hp-value, .t-wpn-count, .g-num, .g-word, .g-pair b, .g-cell b) { font-weight: 400; }
 [data-design="terminal"] .widget button { font-size: 11px; line-height: 15px; padding: 0 2px; }
 [data-design="terminal"] .g-num { font-size: 32px; }
 [data-design="terminal"] .g-word { font-size: 18px; }
@@ -92,7 +92,7 @@ html[data-design="holo"] .editing .canvas-wrap { transform: none !important; }
 /* Tiles: four light corners instead of a frame. */
 [data-design="holo"] .widget.info:not(.editing) { border-color: transparent; background: linear-gradient(0deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 60%); --l: linear-gradient(var(--accent), var(--accent)); }
 [data-design="holo"] .widget.info:not(.editing)::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.75; background: var(--l) 0 0 / 14px 1px, var(--l) 0 0 / 1px 14px, var(--l) 100% 0 / 14px 1px, var(--l) 100% 0 / 1px 14px, var(--l) 0 100% / 14px 1px, var(--l) 0 100% / 1px 14px, var(--l) 100% 100% / 14px 1px, var(--l) 100% 100% / 1px 14px; background-repeat: no-repeat; }
-[data-design="holo"] :is(.t-big:not(.sm), .t-value, .g-num, .g-pair b, .g-cell b, .g-svg text) { font-weight: 500; text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent); }
+[data-design="holo"] :is(.g-stack .num, .t-big:not(.sm), .t-value, .g-num, .g-pair b, .g-cell b, .g-svg text) { font-weight: 500; text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent); }
 [data-design="holo"] .g-num { font-size: 27px; }
 [data-design="holo"] .g-pair b { font-size: 0.88em; }
 [data-design="holo"] .g-cell b { font-size: 14px; }

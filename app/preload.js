@@ -32,5 +32,11 @@ contextBridge.exposeInMainWorld("starboard", {
 		check: () => ipcRenderer.invoke("starboard:updateCheck"),
 		install: () => ipcRenderer.invoke("starboard:updateInstall"),
 	},
+	touch: {
+		state: () => ipcRenderer.invoke("starboard:touchState"),
+		onState: callback => ipcRenderer.on("starboard:touch", (event, state) => callback(state)),
+		apply: () => ipcRenderer.invoke("starboard:touchApply"),
+		preview: shape => ipcRenderer.invoke("starboard:touchPreview", shape),
+	},
 	importFrom: folder => ipcRenderer.invoke("starboard:importFrom", folder),
 });

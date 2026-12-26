@@ -7,13 +7,13 @@ const VALUE_SIZE = 26.6, UNIT_SIZE = 13;  // px, as on the other panels (overlay
 const SIDE = 12, GAP = 9, LEAST_PLOT = 70, LOW = 18;  // px: the margins, between lanes or line and value, the shortest line beside a value, a lane too low for a heading
 const n1 = value => Number(value.toFixed(1));
 
-function widthOf(text, font, size) {
+export function widthOf(text, font, size) {
 	if (!font) return text.length * size * 0.56;
 	return [...text].reduce((sum, ch) => sum + (font.glyphs[ch] || font.glyphs["?"] || [0, 0])[1], 0) * size / font.em;
 }
 
 /** Text from the HUD font's outlines, its baseline at y. x: its left end, or its right one with `end`. */
-function write(text, x, y, size, font, look, end = false) {
+export function write(text, x, y, size, font, look, end = false) {
 	if (!text) return "";
 	let left = end ? x - widthOf(text, font, size) : x;
 	if (!font) return `<text class="${look}" x="${n1(left)}" y="${n1(y)}" font-size="${n1(size)}">${text}</text>`;
@@ -88,15 +88,15 @@ export function graphSvg({ width, height, model, font = null, grow = 1 }) {
 	return `<svg class="ov-graph" width="${n1(width)}" height="${n1(height)}" viewBox="0 0 ${n1(width)} ${n1(height)}" role="img" aria-label="${spoken}">${drawn}</svg>`;
 }
 
-/** Draw it into its panel (createWidePanel); a new panel size draws it again. */
-export function updateGraphPanel(panel, model, font) {
+/** Draw it (or, with draw: displaySvg, the flight display) into its panel (createWidePanel); a new panel size draws it again. */
+export function updateGraphPanel(panel, model, font, draw = graphSvg) {
 	panel.className = `ov-panel wide graph level-${model.empty ? "off" : "normal"}${model.empty ? " empty" : ""}${model.hidden ? " hidden" : ""}${model.noShip ? " no-ship" : ""}`;
 	panel.redraw = () => {
 		const { box, base } = panel, body = panel.querySelector(".ov-body");
 		if (!box) return;
 		Object.assign(body.style, { width: `${box.w}px`, height: `${box.h}px` });
 		const grow = Math.max(1, Math.min(box.w / base.w, box.h / base.h)) * (panel.contentSize || 1);
-		body.innerHTML = model.empty ? "" : graphSvg({ width: box.w, height: box.h, model, font, grow });
+		body.innerHTML = model.empty ? "" : draw({ width: box.w, height: box.h, model, font, grow });
 	};
 	panel.redraw();
 }

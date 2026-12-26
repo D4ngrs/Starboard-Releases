@@ -30,6 +30,7 @@ All pictures show the app itself with its built-in demo playing. The game icons 
 - Has a map of Stanton, Pyro and Nyx with the last place the game named.
 - Keeps a history of your play sessions on your PC, with graphs, kills, contracts, jumps and money.
 - Gives you button pages, on your PC or on a phone or tablet in your home network. Every action is one you press yourself.
+- Fills a touchscreen such as the Corsair Xeneon Edge with your buttons, your info tiles, or both side by side.
 - Shows an overlay over the game that you arrange yourself. It starts and closes with the game.
 - Has a demo that plays a made-up flight, so you can look around without the game, and a short tour.
 

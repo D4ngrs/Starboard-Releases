@@ -2,6 +2,7 @@
 // and placed while the player is on foot. Never shown outside edit mode.
 
 import { sampleGraph } from "./graph.js";
+import { sampleFps } from "./performance-tile.js";
 
 const SAMPLE_SHIP = {
 	name: "Sample ship", manufacturer: null, health: 0.94, shield_level: 0.85, shield_faces: [1, 0.9, 0.72, 0.55],
@@ -23,6 +24,22 @@ const SAMPLE_WEAPONS = {
 		{ name: "Sample Repeater S2", maker: "Sample", type: "Repeater", size: 2, count: 2, ready: 1, powered: 2, in_group: 2 }],
 	countermeasures: { decoy: 18, noise: 6 },
 };
+
+const SAMPLE_PERFORMANCE = { fps: 72, frame_ms: 13.9, main_ms: 11.4, render_ms: 8.9, gpu_ms: 12.9, vram_used_mb: 9400, vram_budget_mb: 15200,
+	ping_ms: 38, loss_percent: 0.2, in_bps: 310000, out_bps: 74000, server_fps: 27, server_max_ms: 48, hitches: 1, shard: "Sample shard" };
+
+/** The telemetry info with sample performance values while the game sends none (its telemetry debug info is off). */
+export function withSamplePerformance(info) {
+	if (info && info.performance) return { info, sample: false };
+	return { info: { ...(info || {}), performance: { ...SAMPLE_PERFORMANCE }, fps_graph: sampleFps() }, sample: true };
+}
+
+/** The telemetry info with a sample contract while none is tracked. */
+export function withSampleContract(info) {
+	if (info && info.contract) return { info, sample: false };
+	const contract = { title: "Sample contract", giver: "Sample giver", objective: "Deliver 4 boxes to the freight elevator", done: 1, total: 3, ends_at_unix_ms: Date.now() + 42 * 60000 };
+	return { info: { ...(info || {}), contract }, sample: true };
+}
 
 /** The telemetry info with a sample scan and rock where there are none. */
 export function withSampleScan(info) {

@@ -148,12 +148,14 @@ html, body { margin: 0; background: transparent; overflow: hidden; width: 100vw;
 .ov-panel[data-beside] .ov-value { left: var(--value-left); right: auto; top: 39px; width: var(--value-w); }
 
 /* Flight graph (overlay-graph.js): thin lines, no box. */
-.ov-graph { position: absolute; inset: 0; } .ov-graph path { vector-effect: non-scaling-stroke; }
+.ov-graph { position: absolute; inset: 0; } .ov-fps { inset: auto; } .ov-fps[hidden] { display: none; } .ov-fps .area { fill: var(--c); fill-opacity: .1; } .ov-graph path { vector-effect: non-scaling-stroke; }
 .ov-graph .line { fill: none; stroke: var(--c); stroke-width: 1.75px; stroke-linejoin: round; filter: drop-shadow(0 0 2px rgba(165, 186, 242, .6)); }
 .ov-graph .grid { fill: none; stroke: rgba(165, 186, 242, .22); stroke-width: 1px; }
 .ov-graph .mark { fill: none; stroke: #eef4fb; stroke-opacity: .5; stroke-width: 1px; }
 .ov-graph .average { fill: none; stroke: #eef4fb; stroke-opacity: .6; stroke-width: 1px; stroke-dasharray: 5 4; }
 .ov-graph :is(.value, .unit, .note) { fill: #eef4fb; fill-rule: evenodd; font-family: "Bahnschrift", "Segoe UI", sans-serif; }
+.ov-display .said { fill: inherit; } .ov-display text { font-family: "Bahnschrift", "Segoe UI", sans-serif; } .ov-display { filter: drop-shadow(0 0 2px rgba(0, 0, 0, .7)); }
+.ov-display .said path { fill-rule: evenodd; }
 .ov-graph .value { fill: var(--c); } .ov-graph :is(.unit, .note) { opacity: .8; }
 
 /* A tone colours the title and what matters; the other values keep the normal colour. A warning's title blinks. */

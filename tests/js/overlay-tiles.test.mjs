@@ -145,6 +145,35 @@ assert.ok(offeredOptions("health", tileOptions("health", { show: "low" })).some(
 		assert.equal(wide(tile, { performance: null }).hidden, true);
 		assert.equal(wide(tile, null, {}, { editing: true }).hidden, false);
 	}
+	// Graph, highest, lowest, 1% low: off until chosen, over the chosen time; without history the values keep their room
+	{
+		const history = { now: 1000, samples: [[900, 200], [960, 90], [980, 30], [1000, 70]] }, all = { high: true, low: true, low1: true, graph: true };
+		const model = (opts, graph = history) => wide("performance", { performance }, opts, { graph }), values = (opts, graph) => model(opts, graph).cells.slice(3).map(cell => cell.value);
+		assert.deepEqual([model({}).cells.length, model({}).graph], [3, undefined]);
+		assert.deepEqual([values(all), values({ ...all, seconds: "120" })], [["90", "30", "30"], ["200", "30", "30"]]);
+		assert.deepEqual([model(all).graph.seconds, model(all).cells.at(-1).unit], [60, "1% LOW"]);
+		assert.deepEqual([values(all, { now: null, samples: [] }), model(all, null).graph], [["", "", ""], undefined]);
+		const sample = wide("performance", null, all, { editing: true });
+		assert.ok(sample.graph.data.samples.length && sample.cells.every(cell => cell.value));
+		const time = opts => offeredOptions("performance", tileOptions("performance", opts)).some(option => option.key === "seconds");
+		assert.deepEqual([time({}), time({ low1: true }), time({ graph: true })], [false, true, true]);
+	}
+	// The graph gets the room the values leave, below or beside; the text loses a fifth at most, or the graph goes
+	{
+		const { cellRows, contentScale, graphRoom } = await import("../../src/web/overlay-logic.js");
+		const base = { w: 349, h: 142 }, one = cellRows([50], 42, 18, 14), six = cellRows([50, 60, 90, 50, 50, 50], 42, 18, 14);
+		assert.ok(graphRoom(base, base, one) && graphRoom(base, base, six).graph.y > 0);
+		assert.ok(graphRoom({ w: 349, h: 43 }, base, one).graph.x > 12);  // flat: beside
+		assert.equal(graphRoom({ w: 56, h: 43 }, base, one), null);
+		for (const needs of [one, six]) for (const w of [56, 140, 226, 349, 700, 1047]) for (const h of [43, 71, 142, 284, 426]) {
+			const box = { w, h }, room = graphRoom(box, base, needs);
+			if (!room) continue;
+			const { content, graph } = room, larger = Math.max(1, Math.min(w / base.w, h / base.h));
+			const scale = part => Math.max(...needs.map(need => contentScale(part, { w: part.w / larger, h: part.h / larger }, need)));
+			assert.ok(graph.x >= 0 && graph.y >= 0 && graph.x + graph.w <= w && graph.y + graph.h <= h && (graph.x >= content.w || graph.y >= content.h), `${w}x${h}`);
+			assert.ok(scale(content) >= scale(box) * 0.8 - 1e-9, `${w}x${h}`);
+		}
+	}
 	// Server: what the info tile has too, each off until chosen
 	assert.deepEqual(texts("server").map(cell => cell[1]), ["SERVER FPS", "PING MS"]);
 	assert.deepEqual(texts("server", {}, { hitches: true, slowest: true }).slice(2), [["3", "HITCHES", null], ["48", "SLOWEST MS", null]]);

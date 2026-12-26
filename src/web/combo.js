@@ -8,7 +8,7 @@ export const COMBO = "combo", MOST = 8, EMPTY_NAME = "Custom tile";
 const LEAST = 2;  // cells a tile inside has at least, both ways
 export const isCombo = widget => Boolean(widget) && widget.tile === COMBO;
 /** The settings of a tile that move with it, into a shell and out again. */
-export const kept = ({ tile, parts, text, graph, activity }) => ({ tile, ...(parts && { parts }), ...(text && { text }), ...(graph && { graph }), ...(activity && { activity }) });
+export const kept = ({ tile, parts, text, graph, activity, display }) => ({ tile, ...(parts && { parts }), ...(text && { text }), ...(graph && { graph }), ...(activity && { activity }), ...(display && { display }) });
 const boxed = (tile, { x, y, w, h }) => ({ ...kept(tile), x, y, w, h, ...(tile.was && { was: tile.was }) });
 /** The tiles a widget holds: its own, or a shell's. */
 export const tilesOf = widget => isCombo(widget) ? widget.tiles || [] : [boxed(widget, { x: 0, y: 0, w: widget.colspan, h: widget.rowspan })];
@@ -153,7 +153,7 @@ export function toShell(widget, labelOf) {
 	if (isCombo(widget)) return;
 	renamed(widget, labelOf, () => {
 		const tiles = tilesOf(widget).map(withSize);
-		for (const key of ["parts", "text", "graph", "activity"]) delete widget[key];
+		for (const key of ["parts", "text", "graph", "activity", "display"]) delete widget[key];
 		Object.assign(widget, { tile: COMBO, tiles, merged: true, own: { colspan: widget.colspan, rowspan: widget.rowspan } });
 	});
 }
@@ -219,6 +219,19 @@ export function takeOut(widget, i, labelOf) {
 	});
 }
 
+/** Which tile a dragged one is over. pointer: { x, y }; box: the dragged tile; spots: [{ item, home, now }], where each was
+ * before the drag and where it stands since it made way (all in cells). The one under the pointer, else the one the
+ * dragged tile covers most, by half of the smaller of the two at least. */
+export function coveredBy(pointer, box, spots) {
+	const holds = ({ x, y, w, h }) => pointer.x >= x && pointer.x < x + w && pointer.y >= y && pointer.y < y + h;
+	const under = spots.find(spot => holds(spot.home)) || spots.find(spot => holds(spot.now));
+	if (under) return under.item;
+	const span = (a, wide, b, other) => Math.max(0, Math.min(a + wide, b + other) - Math.max(a, b));
+	const share = ({ home }) => span(box.x, box.w, home.x, home.w) * span(box.y, box.h, home.y, home.h) / Math.min(box.w * box.h, home.w * home.h);
+	const best = spots.map(spot => [share(spot), spot.item]).sort((a, b) => b[0] - a[0])[0];
+	return best && best[0] >= 0.5 ? best[1] : null;
+}
+
 /** The tiles with tile i moved to x, y: over another one they swap places if both fit. null: it can't go there. */
 export function moveInner(tiles, i, x, y, cols, rows) {
 	const box = tiles[i], moved = { ...box, x: Math.max(0, Math.min(cols - box.w, x)), y: Math.max(0, Math.min(rows - box.h, y)) };
@@ -238,8 +251,15 @@ export function moveInner(tiles, i, x, y, cols, rows) {
 	return null;
 }
 
-/** The tiles with tile i sized w x h, as far as the shell and the others leave room. */
-export function resizeInner(tiles, i, w, h, cols, rows) {
+/** The corner a tile inside is sized by: bottom right, or top left where the shell's own corner is ("nw"): the two never meet. */
+export const gripOf = ({ x, y, w, h }, cols, rows) => cols - x - w < 3 && rows - y - h < 3 ? "nw" : "se";
+
+/** The tiles with tile i sized w x h, as far as the shell and the others leave room. grip: the corner that moves, the opposite one stays. */
+export function resizeInner(tiles, i, w, h, cols, rows, grip = "se") {
+	if (grip === "nw") {
+		const turned = all => all.map(tile => ({ ...tile, x: cols - tile.x - tile.w, y: rows - tile.y - tile.h }));
+		return turned(resizeInner(turned(tiles), i, w, h, cols, rows));
+	}
 	const box = { ...tiles[i] }, free = one => inside(one, cols, rows) && !tiles.some((tile, at) => at !== i && over(one, tile));
 	for (const [key, want] of [["w", w], ["h", h]]) {
 		let size = Math.max(LEAST, want);

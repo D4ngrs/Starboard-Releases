@@ -6,7 +6,7 @@ sys.path.insert(0, str(ROOT))
 
 from src.button_pages import DEFAULT_PAGE_LAYOUTS
 from src.info_pages import DEFAULT_INFO_LAYOUTS, INFO_GRID
-from src.page_layouts import PHONE_COLS, PHONE_ROWS, phone_layout, save_tablet, tablet_layout
+from src.page_layouts import PHONE_COLS, PHONE_ROWS, TOUCH_SIZES, phone_layout, save_tablet, tablet_layout, touch_layout
 
 
 def w(id, col, row, size=4, **extra):
@@ -59,3 +59,26 @@ def test_tablet_layout_marks_widgets_as_buttons():
 def test_save_tablet_takes_size_and_widgets():
 	new = save_tablet({"view": "page:p", "cols": 36, "widgets": [w("a", 2, 2)]}, {"cols": 30, "widgets": [w("a", 3, 3)]})
 	assert new["cols"] == 30 and new["widgets"][0]["col"] == 3
+
+
+def test_every_default_page_fits_the_touchscreen_in_all_its_layouts():
+	for view, page in {**DEFAULT_PAGE_LAYOUTS, **DEFAULT_INFO_LAYOUTS}.items():
+		grid = INFO_GRID if view.startswith("info:") else None
+		tablet = tablet_layout(page, grid)
+		for device in TOUCH_SIZES:
+			touch = touch_layout(tablet, None, device, (), grid)
+			assert {x["id"] for x in touch["widgets"]} == {x["id"] for x in tablet["widgets"]} and touch["view"] == view
+			assert_fits(touch)
+			if grid:
+				assert all((x["col"] - 2) % 3 == 0 and (x["row"] - 2) % 3 == 0 for x in touch["widgets"])
+	assert touch_layout(DEFAULT_PAGE_LAYOUTS["page:pilot"], None, "edge")["screens"] == 1
+
+
+def test_the_touchscreen_keeps_an_arrangement_that_fits_and_takes_its_own_first():
+	tablet = {"view": "page:p", "widgets": [w("a", 1, 1), w("b", 11, 6)]}
+	touch = touch_layout(tablet, None, "edge")
+	a, b = touch["widgets"]
+	assert (b["col"] - a["col"], b["row"] - a["row"]) == (10, 5) and a["col"] == 14
+	half = {"widgets": [{**w("x", 2, 2), "screen": 0}], "screens": 1}
+	assert [x["id"] for x in touch_layout(tablet, None, "edge-wide", [None, half])["widgets"]] == ["x"]
+	assert touch_layout(tablet, half, "edge")["widgets"][0]["col"] == 2

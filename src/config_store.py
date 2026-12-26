@@ -14,6 +14,10 @@ DEFAULTS = {
 	"hud_visible_when_tabbed_out": True,
 	"phone_max_width": 600,
 	"screen_reading_vtol": False,
+	# Starboard's window on a touchscreen (app/touch_window.js): on or off, what it shows, and on which screen ("auto": the Xeneon Edge).
+	"touch_window": False,
+	"touch_show": "both",
+	"touch_screen": "auto",
 	"history": True,  # src/history.py: keep flight values and events on this PC
 	"history_limit_mb": 200,
 	"screen_reading": False,  # src/scanner.py; off until the user has tried it in the game
@@ -95,6 +99,9 @@ def public_settings(config, env):
 		"afk_show_in_web": setting(config, "afk_show_in_web"),
 		"hud_visible_when_tabbed_out": setting(config, "hud_visible_when_tabbed_out"),
 		"phone_max_width": setting(config, "phone_max_width"),
+		"touch_window": setting(config, "touch_window"),
+		"touch_show": setting(config, "touch_show"),
+		"touch_screen": setting(config, "touch_screen"),
 		"screen_reading": setting(config, "screen_reading"),
 		"screen_reading_vtol": setting(config, "screen_reading_vtol"),
 		"history": setting(config, "history"),

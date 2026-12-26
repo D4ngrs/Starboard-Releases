@@ -1,9 +1,12 @@
 // Shared by every view: server calls with the token, the telemetry socket, toasts, device class.
+import { touchDevice } from "./touch-screen.js";
 
 const params = new URLSearchParams(location.search);
 export const token = params.get("token") || "";
 export const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : "";
 export const GRID = 24;
+/** "buttons" or "info" in a part of the touchscreen window (touch-page.js), which shows only that view; else "". */
+export const panel = ["buttons", "info"].includes(params.get("panel")) ? params.get("panel") : "";
 
 export function withToken(path) {
 	if (!token) return path;
@@ -96,17 +99,24 @@ export async function loadSettings() {
 	updateDevice();
 }
 
-let phone = null;
+let shown = null;
 export function isPhone() {
-	return innerWidth < settings.phone_max_width;
+	return !panel && innerWidth < settings.phone_max_width;
 }
 
-/** Fires "devicechange" on window when the screen crosses the phone threshold. */
+/** Whose layouts this screen shows: "phone", "tablet" (also a PC), or one of the touchscreen's. */
+export function ownDevice() {
+	if (panel) return touchDevice(innerWidth, innerHeight);
+	return isPhone() ? "phone" : "tablet";
+}
+
+/** Fires "devicechange" on window when the screen crosses the phone threshold, or a touchscreen is turned. */
 export function updateDevice() {
-	const now = isPhone();
-	if (phone !== null && now !== phone) window.dispatchEvent(new Event("devicechange"));
-	phone = now;
-	document.documentElement.classList.toggle("phone", now);
+	const now = ownDevice();
+	if (shown !== null && now !== shown) window.dispatchEvent(new Event("devicechange"));
+	shown = now;
+	document.documentElement.classList.toggle("phone", isPhone());
+	document.documentElement.classList.toggle("touch-panel", Boolean(panel));
 }
 window.addEventListener("resize", updateDevice);
 

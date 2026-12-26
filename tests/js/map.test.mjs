@@ -59,6 +59,7 @@ const near = [{ id: "a", text: "Hurston", x: 100, y: 100, r: 8 }, { id: "b", tex
 const boxes = placeNames(near, { width: 300, height: 200, size: 13 }).map(({ text, x, y }) => [x - text.length * 3.64, y - 11.4, x + text.length * 3.64, y + 2.8]);
 for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) assert.ok(a[2] <= b[0] + 0.1 || b[2] <= a[0] + 0.1 || a[3] <= b[1] + 0.1 || b[3] <= a[1] + 0.1);
 assert.equal(placeNames(near, { width: 20, height: 20, size: 13 }).length, 0);
+assert.deepEqual([60, 300].map(width => placeNames([{ id: "g", text: "Terra Gateway", brief: "Terra", x: 30, y: 30, r: 5 }], { width, height: 60, size: 13 })[0].text), ["Terra", "Terra Gateway"]);
 assert.equal(placeNames([{ ...near[0], must: true }], { width: 20, height: 20, size: 13 }).length, 1);
 
 // What the page tells
@@ -90,6 +91,17 @@ for (const [width, height] of [[250, 178], [106, 106], [600, 100], [900, 500], [
 }
 assert.ok(!mapTile({ width: 250, height: 178, data: { book }, where: SAMPLE_WHERE, show: { ...show, text: false }, now: 0 }).includes("map-said"));
 assert.equal(mapTile({ width: 250, height: 178, data: { book: atlas([]) }, where: null, show, now: 0 }), null);
+
+// Everything shown: the planets fill the tile, a gateway far outside doesn't make them small, and all stays inside
+{
+	const far = atlas([...PLACES, place("stanton-nyx-gateway", "Nyx Gateway", "gateway", "stanton", -300, 40), place("stanton-terra-gateway", "Terra Gateway", "gateway", "stanton", 200, -250)]), all = { text: true, names: true, orbits: true, gateways: true };
+	for (const [width, height] of [[271, 271], [250, 178], [178, 178], [600, 400], [400, 178]]) {
+		const html = mapTile({ width, height, data: { book: far }, where: SAMPLE_WHERE, show: all, now: 0 }), [, w, h] = html.match(/<svg class="map-svg" width="(\d+)" height="(\d+)"/).map(Number);
+		const orbit = Math.max(...[...html.matchAll(/map-orbit" cx="[\d.]+" cy="[\d.]+" r="([\d.]+)"/g)].map(found => Number(found[1])));
+		assert.ok(orbit > Math.min(w, h) / 2 - 17, `${width} x ${height}: orbit ${orbit} of ${w} x ${h}`);
+		for (const [, x, y] of html.matchAll(/map-dot[^>]*?(?:cx="|d="M)(-?[\d.]+)(?:" cy="| )(-?[\d.]+)/g)) assert.ok(x > 5 && y > 1 && x < w - 5 && y < h - 5, `${width} x ${height}: dot at ${x} ${y}`);
+	}
+}
 
 // Loaded once; asked again while the server is still reading
 let clock = 0, asked = 0, answer = { places: [], reading: true, error: null };

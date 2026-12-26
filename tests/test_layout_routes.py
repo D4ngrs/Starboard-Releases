@@ -88,3 +88,15 @@ def test_mock_actions_cover_names_with_groups_and_icons(monkeypatch, tmp_path):
 	assert len(actions) > 100
 	lights = next(a for a in actions if a["action_name"] == "v_lights")
 	assert lights["group"] == "Lights" and lights["icon"] == "lights_light-icon" and lights["label"] == "Lights"
+
+
+def test_the_touchscreen_has_its_own_set_and_other_pages_hear_of_it(monkeypatch, tmp_path):
+	c, tablet = client(monkeypatch, tmp_path)
+	touch = c.get("/api/layouts/page:pilot?device=edge").json()
+	count = server.latest["layouts"]
+	back = c.post("/api/layouts/page:pilot?device=edge", json={"widgets": touch["widgets"][:1], "screens": 1}).json()
+	assert len(back["widgets"]) == 1 and server.latest["layouts"] == count + 1
+	assert stored(tmp_path)["page:pilot"] == tablet and "page:pilot:edge" in stored(tmp_path)
+	c.post("/api/layouts/page:pilot/reset?device=edge")
+	assert "page:pilot:edge" not in stored(tmp_path) and stored(tmp_path)["page:pilot"] == tablet
+	assert server.is_page_view("page:pilot") and not server.is_page_view("page:pilot:edge-wide")

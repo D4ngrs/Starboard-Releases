@@ -69,6 +69,11 @@ function setDock(open) {
 export function initLook() {
 	applyTheme(currentTheme());
 	applyDesign(currentDesign());
+	// Changed in another window of this device (the touchscreen's and the app's): this one follows.
+	addEventListener("storage", event => {
+		if (event.key === THEME_KEY && document.documentElement.dataset.theme !== event.newValue) applyTheme(currentTheme());
+		if (event.key === DESIGN_KEY) applyDesign(currentDesign());
+	});
 	localStorage.removeItem("sb_nav_hidden");  // the old fixed sidebar's setting
 	const dock = document.getElementById("sidebar");
 	const button = document.getElementById("nav_open");

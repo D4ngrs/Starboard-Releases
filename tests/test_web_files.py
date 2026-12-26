@@ -141,10 +141,12 @@ def test_overlay_titles_match():
 
 
 def test_app_controls_only_in_the_app_window():
-	"""window.starboard exists only in the app window: setup.js reads it once, guarded, and nothing else touches it."""
+	"""window.starboard exists only in the app window: setup.js and touch-screen.js each read it once, guarded, and nothing else touches it."""
 	web = ROOT / "src" / "web"
 	users = [path.name for path in web.glob("*.js") if "window.starboard" in path.read_text(encoding="utf-8")]
 	assert users == ["setup.js"]
+	assert [path.name for path in web.glob("*.js") if "globalThis.starboard" in path.read_text(encoding="utf-8")] == ["touch-screen.js"]
+	assert "globalThis.starboard || {}" in (web / "touch-screen.js").read_text(encoding="utf-8")
 	js = (web / "setup.js").read_text(encoding="utf-8")
 	assert js.count("window.starboard") == 1 and "window.starboard || null" in js
 	assert "initSetup" in (web / "settings.js").read_text(encoding="utf-8")

@@ -1,0 +1,12 @@
+/* The touchscreen window (touch.html): one or two parts of the web app, side by side, or one above the other upright. */
+html, body { height: 100%; margin: 0; overflow: hidden; }  /* the design's background (theme.css), once behind both parts: they have none (app.css) */
+main { display: flex; height: 100%; }
+iframe { flex: 1; min-width: 0; min-height: 0; border: 0; }
+iframe + iframe { border-left: 1px solid var(--line); }
+@media (orientation: portrait) { main { flex-direction: column; } iframe + iframe { border-left: 0; border-top: 1px solid var(--line); } }
+body.preview main { transform-origin: 0 0; }
+#touch_close { position: fixed; top: 4px; right: 4px; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; height: 44px; padding: 0 12px;
+	border: 1px solid transparent; border-radius: var(--radius-md); background: none; color: var(--ink-subtle); font: 500 14px system-ui, sans-serif; }
+#touch_close[hidden] { display: none; }
+#touch_close.sure { border-color: var(--line); background: var(--surface-3); color: var(--ink); }
+#touch_close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }

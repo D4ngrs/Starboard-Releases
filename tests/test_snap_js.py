@@ -146,3 +146,19 @@ def test_history_page_js():
 def test_map_js():
 	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "map.test.mjs")], capture_output=True, text=True, encoding="utf-8")
 	assert result.returncode == 0, result.stderr
+
+
+def test_flight_display_js():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "flight-display.test.mjs")], capture_output=True, text=True, encoding="utf-8")
+	assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_one_layout_for_all_tiles():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "stack.test.mjs")], capture_output=True, text=True)
+	assert result.returncode == 0, result.stderr + result.stdout
+
+
+def test_touch_window():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "touch-window.test.mjs")], capture_output=True, text=True)
+	assert result.returncode == 0, result.stderr

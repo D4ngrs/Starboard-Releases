@@ -1,6 +1,7 @@
 // The overlay tiles that watch for something and speak up (2026-12-23): injuries, combat, warnings, changes,
 // surroundings, boost, contract, weapons and fuel. Each gets the telemetry's info, its own settings (overlay-tiles.js), a memory of
 // its own and the time, and returns what to show. Pure: Node tests import it; overlay-logic.js wideModel() calls it.
+import { fpsStats, sampleFps } from "./performance-tile.js";
 import { hpLevel } from "./tile-logic.js";
 
 const pct = value => value == null ? "" : `${Math.round(value * 100)}%`;
@@ -166,15 +167,19 @@ function contract({ contract: c }, o, memory, now) {
 
 const above = (value, warn, bad) => value == null ? null : value > bad ? "bad" : value > warn ? "warn" : null;
 
-function performance({ performance: p }, o, memory, now) {
+/** history: the frames per second of the last half hour (graph-data.js), or the sample's own. */
+function performance({ performance: p, fps_graph }, o, memory, now, history) {
 	if (!p || !p.fps) return null;
 	const level = p.fps < o.bad ? "bad" : p.fps < o.warn ? "warn" : null, cells = [];
 	if (o.fps) cells.push({ id: "fps", value: String(Math.round(p.fps)), unit: "FPS", tone: level, widest: "000" });
 	if (o.frame) cells.push({ id: "frame", value: p.frame_ms ? p.frame_ms.toFixed(1) : "", unit: "FRAME MS", tone: o.fps ? null : level, widest: "00.0" });
 	const [name, ms] = [["MAIN", p.main_ms], ["RENDER", p.render_ms], ["GPU", p.gpu_ms]].reduce((most, part) => (part[1] || 0) > most[1] ? part : most, ["", 0]);
 	if (o.slowest) cells.push({ id: "slowest", value: ms ? name : "", unit: "SLOWEST", widest: "RENDER" });
+	const data = fps_graph || history, seconds = Number(o.seconds), ready = data && data.now;
+	const seen = ready && (o.high || o.low || o.low1) && fpsStats(data.samples, data.now - seconds) || {};
+	for (const [id, unit] of [["high", "HIGH"], ["low", "LOW"], ["low1", "1% LOW"]]) if (o[id]) cells.push({ id, value: seen[id] ? String(Math.round(seen[id])) : "", unit, widest: "000" });
 	const shown = lingers(memory, level != null, now, o.stay);
-	return { cells, hidden: o.show === "bad" && !shown };
+	return { cells, ...(o.graph && ready ? { graph: { data: { now: data.now, samples: data.samples }, seconds } } : {}), hidden: o.show === "bad" && !shown };
 }
 
 const bits = (id, bps, word) => bps >= 1e6 ? { id, value: (bps / 1e6).toFixed(1), unit: `${word} MBIT`, widest: "000", widestUnit: `${word} MBIT` } : { id, value: bps == null ? "" : String(Math.round(bps / 1e3)), unit: `${word} KBIT`, widest: "000", widestUnit: `${word} MBIT` };
@@ -206,11 +211,13 @@ export const MODELS = { combat, warnings, medical, environment, weapons, range, 
 const SHIP = { name: "SAMPLE", health: 0.81, shield_faces: [0.35, 1, 0.62, 1], hydrogen_fuel: 0.46, quantum_fuel: 0.72, hydrogen_minutes: 74, boost: { engaged: true, reserves: 0.55 }, mode: null,
 	damage: { age_ms: 0, faces: [0], hull: false }, warnings: [{ id: "misl", level: "major", flashing: false }] };
 const PERFORMANCE = { fps: 72, frame_ms: 13.9, main_ms: 11.2, render_ms: 8.9, gpu_ms: 13.1, vram_used_mb: 9400, vram_budget_mb: 15200, ping_ms: 34, loss_percent: 0, in_bps: 312000, out_bps: 74000 };
+let fpsSample = null;
 export const SAMPLES = {
 	combat: { ship: { ...SHIP, warnings: [{ id: "hit", level: "major" }] } }, warnings: { ship: SHIP }, weapons: { ship: SHIP, weapons: { weapons: [{ count: 6, ready: 4 }], countermeasures: { decoy: 24, noise: 6 } } },
 	medical: { you: { health: 0.44, heart_rate: 132, body_temperature: 36.8, state: { bleeding: true } } },
 	environment: { you: { outside_temperature: -86, pressure: 0.01, radiation: 0, gravity: 0.2, breathable: false } },
 	range: { ship: SHIP }, boost: { ship: SHIP },
-	...Object.fromEntries(["performance", "network", "vram"].map(tile => [tile, { performance: PERFORMANCE }])),
+	...Object.fromEntries(["network", "vram"].map(tile => [tile, { performance: PERFORMANCE }])),
+	performance: { performance: PERFORMANCE, get fps_graph() { return fpsSample || (fpsSample = sampleFps()); } },
 	contract: { contract: { title: "Clear the outpost", objective: "Defeat the remaining hostiles at the relay station", done: 2, total: 5, ends_at_unix_ms: null } },
 };

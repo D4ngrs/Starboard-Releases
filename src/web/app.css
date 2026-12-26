@@ -277,7 +277,10 @@ input.pop-name:focus { border-color: var(--accent); background: var(--surface-1)
 .combo-hint { position: absolute; inset: 0; display: grid; place-items: center; padding: 6px; color: var(--muted); font-size: 13px; text-align: center; pointer-events: none; }
 .combo-part .resize { display: none; }
 .combo-part.picked { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 8px; z-index: 2; }
-.combo-part.picked .resize { display: block; }
+.combo-part.picked .resize { display: block; border: 2px solid var(--accent); border-radius: 50%; background: var(--surface-1); }  /* a dot: the shell's is the corner */
+.combo-part .resize.nw { inset: 5px auto auto 5px; }
+.widget.editing > .resize { z-index: 4; }  /* the shell's corner is always on top */
+.widget.editing:has(> .combo-part) > .resize::before { inset: -18px; }
 .combo-part.out { opacity: 0.6; }
 .widget.editing:has(.combo-part.out) { z-index: 4; overflow: visible; }
 .library .tile.custom { border-style: dashed; }
@@ -285,13 +288,33 @@ input.pop-name:focus { border-color: var(--accent); background: var(--surface-1)
 .widget.editing.drop-into { border-style: solid; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .widget.editing.drop-into .combo-hint { visibility: hidden; }
 .widget.editing.drop-into::before { content: "Combine"; position: absolute; inset: auto auto 6px 50%; transform: translateX(-50%); padding: 2px 10px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font: 700 12px/18px var(--font-sans); z-index: 5; pointer-events: none; }
-.combine-field { position: absolute; z-index: 20; padding: 0 20px; border: 1px solid var(--accent); border-radius: 999px; background: var(--surface-2); color: var(--accent); font: 700 14px/44px var(--font-sans); white-space: nowrap; pointer-events: none; }
+.widget.editing.offered { border-style: solid; border-color: var(--accent); }
+.combine-field { position: absolute; z-index: 20; max-width: 280px; overflow: hidden; text-overflow: ellipsis; padding: 0 20px; border: 1px solid var(--accent); border-radius: 999px; background: var(--surface-2); color: var(--accent); font: 700 14px/44px var(--font-sans); white-space: nowrap; pointer-events: none; }
 .canvas:has(.drop-into) .combine-field { background: var(--accent); color: var(--accent-ink); }
 .ghost-tile.over-tile { opacity: 0.45; }
 .widget.editing.dragging.over-tile { opacity: 0.45; scale: 0.7; }
 .pop-row .segmented.wrap { flex-wrap: wrap; }
 /* The tile's content box (see fitTile in tiles.js): fills the tile; scaled down when the content needs more room. */
 .tile-fit { position: absolute; left: 6px; top: 6px; right: 6px; bottom: 6px; display: flex; flex-direction: column; align-items: safe center; justify-content: safe center; gap: 6px; transform-origin: top left; }
+/* The shared layout of symbol, number and lines (stack.js gives every size). */
+.g-stack { box-sizing: border-box; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; }
+.g-stack > div { flex: none; width: 100%; text-align: center; white-space: nowrap; }
+.s-main { display: flex; align-items: center; justify-content: center; }
+.g-stack .num { font-family: var(--font-mono, Consolas, monospace); font-weight: 600; font-variant-numeric: tabular-nums; }
+.g-stack .quiet { color: var(--ink-subtle); } .g-stack .strong { font-weight: 700; }
+.g-stack > .s-row { display: flex; align-items: center; justify-content: center; } .s-row > * { flex: none; }
+.s-list { display: grid; grid-template-columns: auto auto; justify-content: space-between; text-align: left; color: var(--ink-subtle); } .s-list b { color: var(--ink-muted); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.g-stack .t-light.big { min-width: 0; padding: .75em .6em; }
+/* A tile too small for all it has (tiles.js, leaveOut): its boxes give up their fixed widths, extras go. */
+[data-out] { display: none !important; }
+.crowded :is(.g-box, .g-box.wide, .t-combat, .t-vbig, .t-vbig .t-vstate, .g-heart > div) { width: auto; min-width: 0; }
+.regrid :is(.t-lights, .t-chips, .t-assists, .t-hpgrid, .t-row.spread:has(> :is(.t-cm, .t-mini))) { display: grid; grid-template-columns: repeat(var(--columns), auto); gap: 6px 10px; }
+.regrid .t-hpgrid { grid-template-columns: repeat(var(--columns), 1fr); gap: 6px 14px; }
+.regrid .t-hpsum { grid-template-columns: repeat(var(--pair), 1fr); gap: 6px 14px; }
+.regrid .t-as { min-width: max-content; } .t-mini > .t-big { white-space: nowrap; }
+.crowded .compass { min-width: 160px; }
+.crowded .g-heart { width: 100%; } .crowded .g-heart svg { flex: 1 1 0; width: auto; min-width: 80px; }
+.crowded .g-cells.two { grid-template-columns: auto; }
 .t-label { display: none; position: absolute; top: 8px; left: 10px; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-subtle); white-space: nowrap; }
 .t-value { font: 600 15px/1 var(--font-mono, Consolas, monospace); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .t-value.sm { font-size: 12px; }
@@ -546,6 +569,21 @@ html.phone #library .library-title { flex: 1; } html.phone #library .hint { disp
 html.phone .popover::after { display: none; } html.phone .popover.up { top: calc(54px + env(safe-area-inset-top)) !important; bottom: auto; max-height: 46dvh; }
 html.phone .widget button, html.phone .widget { min-height: 0; }
 
+/* A part of the touchscreen window (touch-page.js): one bar for fingers, below it the page in all the room there is. */
+html.touch-panel :is(.topbar, .sidebar, .home-bg, .page-title, .page-select, #edit_start, .editbar, .library) { display: none; }
+html.touch-panel body { background: none !important; }  /* the window draws one behind all parts (touch.css) */
+html.touch-panel main { padding: 4px 8px 8px; overflow: hidden; scrollbar-gutter: auto; }
+html.touch-panel #view_buttons { height: 100%; gap: 4px; }
+html.touch-panel .pagebar { flex: none; flex-wrap: nowrap; height: 44px; padding-right: 48px; }  /* free: the window's close button (touch.css) */
+html.touch-panel .page-tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; } html.touch-panel .page-tabs::-webkit-scrollbar { display: none; }
+html.touch-panel .page-tabs button { flex: none; min-height: 44px; }
+html.touch-panel .page-follow { flex: none; min-height: 40px; white-space: nowrap; }
+html.touch-panel .pagebar .spacer { flex: 1; }
+html.touch-panel .swipe-bar { flex: none; width: auto !important; border: 0; background: none; box-shadow: none; } html.touch-panel .swipe-bar.single { display: none; }
+html.touch-panel .canvas-wrap { flex: 1; min-height: 0; overflow: hidden; }
+html.touch-panel :is(.canvas, .canvas button) { touch-action: none; }
+html.touch-panel .widget, html.touch-panel .widget button { min-height: 0; }
+
 @media (prefers-reduced-motion: reduce) {
 	.widget.editing, .widget button.fired, .widget.has-icon button.fired, .popover, .toast, input.switch, input.switch::after { transition: none; animation: none; }
 	.widget.state-moving img.icon { animation: none; opacity: 0.7; }
@@ -662,7 +700,7 @@ html.phone .widget button, html.phone .widget { min-height: 0; }
 .scan-teach-text { margin: 10px 0 6px; }
 .scan-teach-tips { margin: 0 0 12px; padding-left: 18px; }
 .t-contract { display: flex; align-items: center; gap: 12px; max-width: 100%; text-align: left; }
-.t-contract-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.t-contract-body { min-width: 88px; display: flex; flex-direction: column; gap: 3px; }
 .t-objective { font-size: 16px; font-weight: 650; line-height: 1.2; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .t-contract-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; }
 .t-contract-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -688,7 +726,7 @@ html.phone .widget button, html.phone .widget { min-height: 0; }
 .t-hpgrid, .t-hpsum { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
 .t-hpgrid { width: 92%; }
 .t-hpsum { grid-column: 1 / -1; border-top: 1px solid var(--line, #333); padding-top: 7px; }
-.t-hp { display: grid; grid-template-columns: 1fr auto; align-items: baseline; row-gap: 3px; }
+.t-hp { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 3px 8px; }
 .t-hp-name { font-size: 13px; justify-self: start; text-align: left; display: inline-flex; align-items: center; gap: 5px; }
 .t-hp-name .p-icon { display: inline-flex; }
 .t-hpsum:first-child { border-top: 0; padding-top: 0; }
@@ -702,7 +740,7 @@ html.phone .widget button, html.phone .widget { min-height: 0; }
 .t-hitship { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .t-hitship svg { position: absolute; inset: 0; }
 /* Helmet tile: off without breathable air, slow red pulse. */
-.t-helmet-alert .p-icon { animation: helmet-alert 1.4s ease-in-out infinite; }
+.t-alert { animation: helmet-alert 1.4s ease-in-out infinite; }
 @keyframes helmet-alert { 50% { opacity: 0.3; } }
 /* Vitals tile: the state line under the body; a downed or dead body is dimmed. */
 .t-vbody { display: flex; flex-direction: column; align-items: center; flex: none; }
@@ -713,9 +751,9 @@ html.phone .widget button, html.phone .widget { min-height: 0; }
 /* ---- Panels drawn by the design (gauges.js); designs.css changes them per design ---- */
 .g-svg { display: block; flex: none; overflow: visible; }
 .g-svg text { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
-.g-graph { position: relative; flex: none; }
+:is(.g-graph, .g-flight) { position: relative; flex: none; }
 .g-graph > span { position: absolute; top: 0; width: 14px; height: 14px; }
-.g-graph > span .sc-ic { display: block; }
+.g-flight > span { position: absolute; } :is(.g-graph, .g-flight) > span .sc-ic { display: block; }
 .g-activity { flex: none; display: flex; flex-direction: column; text-align: left; overflow: hidden; }
 .act-counts { flex: none; display: grid; justify-content: space-between; }
 .act-count { display: flex; align-items: center; }

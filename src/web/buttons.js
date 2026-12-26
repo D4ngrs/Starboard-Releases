@@ -1,13 +1,14 @@
 // The page panel: page tabs, Follow game, the panel, button presses and live state icons.
 // It serves two surfaces: the Buttons view (button pages) and the Info view (info pages).
-import { GRID, api, el, iconUrl, isPhone, onTelemetry, telemetry, toast, withToken } from "./core.js";
+import { GRID, api, el, iconUrl, isPhone, onTelemetry, ownDevice, panel, telemetry, toast, withToken } from "./core.js";
+import { hasScreens, isTouchLayout } from "./touch-screen.js";
 import { GAME, gameIcon } from "./game-icons.js";
 import { SAFETY_DONE_MS, press, safetyTaps, tapsSoFar } from "./safety.js";
-import { FAST_TILES, GRAPH_HOVER, TILES, TILE_GROUPS, activityData, fitTile, graphData, tileFitHtml, tileHtml, updateTile, usualSize } from "./tiles.js";
+import { FAST_TILES, GRAPH_HOVER, TILES, TILE_GROUPS, activityData, alignParts, fitTile, fpsData, graphData, tileFitHtml, tileHtml, updateTile, usualSize } from "./tiles.js";
 import { mapData } from "./map-data.js";
 import { SAMPLE_WHERE } from "./map-logic.js";
 import { initListScroll, keepPlace, sampleActivity } from "./activity.js";
-import { withSampleScan, withSampleShip } from "./sample.js";
+import { withSampleContract, withSamplePerformance, withSampleScan, withSampleShip } from "./sample.js";
 import { applyParts } from "./tile-text.js";
 import { comboParts, isCombo, settle, tilesOf } from "./combo.js";
 import { bindPress, watchSwipe } from "./touch.js";
@@ -28,6 +29,8 @@ const SURFACES = {
 };
 /** Per surface: its pages, the player's page there, its Follow game switch, the page last shown. */
 const surfaceState = {};
+// The touchscreen window remembers its own page and Follow game, apart from the app's window (they share the storage).
+if (panel) for (const surface of Object.values(SURFACES)) for (const key of ["followKey", "savedKey"]) surface[key] += "_touch";
 for (const [name, surface] of Object.entries(SURFACES)) {
 	surfaceState[name] = { pages: null, playerPage: null, followGame: localStorage.getItem(surface.followKey) !== "false", view: null };
 }
@@ -35,11 +38,11 @@ for (const [name, surface] of Object.entries(SURFACES)) {
 /** Shared with the editor. */
 export const B = {
 	layout: { view: "default", widgets: [] },
-	// On a phone a page has several screens to swipe through; layout.widgets is always the one shown. Else there is one.
+	// On a phone or a touchscreen a page has several screens to swipe through; layout.widgets is always the one shown. Else there is one.
 	screens: [[]],
 	screen: 0,
 	surface: null,  // "buttons" or "info", set by setSurface()
-	device: isPhone() ? "phone" : "tablet",
+	device: ownDevice(),
 	editing: false,
 	pages: [],
 	playerPage: null,
@@ -178,15 +181,15 @@ function iconImage(name, label) {
 	return image;
 }
 
-/** Fit the panel into the window. A phone's page fills what the bars leave, so nothing scrolls; others shrink only when too wide. */
+/** Fit the panel into the window. On a phone or touchscreen the page fills what the bars leave, so nothing scrolls; others shrink only when too wide. */
 export function applyPanelSize() {
 	const canvas = document.getElementById("canvas");
 	const wrap = document.getElementById("canvas_wrap");
-	const phonePage = B.device === "phone", onPhone = isPhone();
+	const ownScreens = hasScreens(B.device), fills = isPhone() || Boolean(panel);
 	// The border stays one cell away from the lowest and the rightmost widget.
-	const cols = Math.max(deviceCols(), phonePage ? 1 : neededCols() + 1);
+	const cols = Math.max(deviceCols(), ownScreens ? 1 : neededCols() + 1);
 	const dropRoom = B.editing ? (B.surface === "info" ? 6 : 4) : 0;  // room below to drop a widget while editing
-	const rows = phonePage ? B.layout.rows || neededRows() + 1 : neededRows() + 1 + dropRoom;
+	const rows = ownScreens ? B.layout.rows || neededRows() + 1 : neededRows() + 1 + dropRoom;
 	const width = cols * GRID;
 	const height = rows * GRID;
 	canvas.style.width = width + "px";
@@ -194,18 +197,18 @@ export function applyPanelSize() {
 	if (!wrap.clientWidth) return;  // hidden or not laid out yet: the observer below fits it once it has a width
 	const available = Math.max(100, wrap.clientWidth - 2);
 	const fit = available / width;
-	B.scale = onPhone ? Math.min(fit, Math.max(100, wrap.clientHeight - 2) / height) : Math.min(1, fit);
+	B.scale = fills ? Math.min(fit, Math.max(100, wrap.clientHeight - 2) / height) : Math.min(1, fit);
 	canvas.style.transform = B.scale !== 1 ? `scale(${B.scale})` : "";
-	canvas.style.marginLeft = onPhone ? Math.max(0, (available - width * B.scale) / 2) + "px" : "";
-	wrap.style.height = onPhone ? "" : Math.ceil((height + 2) * B.scale) + "px";
+	canvas.style.marginLeft = fills ? Math.max(0, (available - width * B.scale) / 2) + "px" : "";
+	wrap.style.height = fills ? "" : Math.ceil((height + 2) * B.scale) + "px";
 	wrap.classList.toggle("scaled", B.scale !== 1);
-	document.getElementById("swipe_bar").style.width = onPhone ? "" : Math.round(width * B.scale) + "px";
+	document.getElementById("swipe_bar").style.width = fills ? "" : Math.round(width * B.scale) + "px";
 }
 window.addEventListener("resize", () => applyPanelSize());
 // Fit again whenever the panel's room changes (sidebar hidden or shown, view switched, window resized).
 let lastWrapSize = "";
 new ResizeObserver(entries => {
-	const { width, height } = entries[0].contentRect, size = `${Math.round(width)}x${isPhone() ? Math.round(height) : ""}`;
+	const { width, height } = entries[0].contentRect, size = `${Math.round(width)}x${isPhone() || panel ? Math.round(height) : ""}`;
 	if (width && size !== lastWrapSize) { lastWrapSize = size; applyPanelSize(); }
 }).observe(document.getElementById("canvas_wrap"));
 
@@ -255,17 +258,19 @@ function safetyPress(button, widget, taps) {
 	return result.fire;
 }
 
-/** The info for a tile. While editing, ship tiles show a sample ship when the player isn't in one, so they can be sized. */
+/** The info for a tile. While editing, tiles without values show samples (a ship when the player isn't in one), so they can be sized. */
 function infoFor(tile, live) {
 	if (B.editing && tile === "activity" && !activityData.events.length) return { info: { ...(live || {}), activity: sampleActivity() }, sample: true };
 	if (B.editing && tile === "map" && !(mapData.where && mapData.where.place)) return { info: { ...(live || {}), map: SAMPLE_WHERE }, sample: true };
+	if (B.editing && tile === "contract") return withSampleContract(live);
+	if (B.editing && TILE_GROUPS.Performance.includes(tile)) return withSamplePerformance(live);
 	return B.editing && SHIP_TILES.has(tile) ? withSampleShip(live) : B.editing && TILE_GROUPS.Mining.includes(tile) ? withSampleScan(live) : { info: live, sample: false };
 }
 
 /** An info tile's parts: itself, or in a combined tile (combo.js) each of its tiles with its own box. */
 function partsOf(element, widget) {
 	if (!isCombo(widget)) return [[element, widget]];
-	const parts = comboParts(widget);
+	const parts = alignParts(comboParts(widget));
 	while (element.querySelectorAll(":scope > .combo-part").length < parts.length) {
 		const box = el("div", "info combo-part");
 		box.innerHTML = tileFitHtml("");
@@ -291,7 +296,7 @@ export function drawTile(element, widget) {
 		if (box.isConnected) fitTile(box);
 	}
 	element.classList.toggle("sample", sample);
-	matchParts(element, widget);
+	quietParts(element, widget);
 }
 
 /** One tile outside a page, as the tour shows it: {element, draw}. The element must be in the document when it is drawn. */
@@ -306,24 +311,17 @@ export function liveTile(tile) {
 	} };
 }
 
-/** Make a combined tile look like one: tiles of the same kind of size are drawn equally large, and when all of them say
- * "not in a ship", once is enough. */
-function matchParts(element, widget) {
+/** When all tiles of a combined tile say "not in a ship", once is enough. Their text sizes stay their own: matching tiles of
+ * the same size made one change while its neighbour was sized (user, 2026-12-24). */
+function quietParts(element, widget) {
 	if (!isCombo(widget)) return;
-	const boxes = [...element.querySelectorAll(":scope > .combo-part")], tiles = tilesOf(widget), off = boxes.length > 0 && boxes.every(box => box.querySelector(".no-ship"));
-	if (element.classList.toggle("all-off", off) !== (element.dataset.off === "true")) {
-		element.dataset.off = off;
-		if (element.isConnected) boxes.forEach(box => fitTile(box));
-	}
-	if (off || !element.isConnected) return;
-	const scale = i => Number(boxes[i].querySelector(":scope > .tile-fit").dataset.scale), sizes = tiles.map(one => JSON.stringify([usualSize(one.tile), one.w, one.h]));
-	for (const size of new Set(sizes)) {
-		const same = boxes.map((_, i) => i).filter(i => sizes[i] === size), least = Math.min(...same.map(scale));
-		for (const i of same) if (scale(i) > least * 1.02) fitTile(boxes[i], least);
-	}
+	const boxes = [...element.querySelectorAll(":scope > .combo-part")], off = boxes.length > 0 && boxes.every(box => box.querySelector(".no-ship"));
+	if (element.classList.toggle("all-off", off) === (element.dataset.off === "true")) return;
+	element.dataset.off = off;
+	if (element.isConnected) boxes.forEach(box => fitTile(box));
 }
 
-const SHIP_TILES = new Set([...TILE_GROUPS.Ship, ...TILE_GROUPS.Flight, ...TILE_GROUPS.Warnings]);
+export const SHIP_TILES = new Set([...TILE_GROUPS.Ship, ...TILE_GROUPS.Flight, ...TILE_GROUPS.Warnings]);
 
 export function render() {
 	const canvas = document.getElementById("canvas");
@@ -391,7 +389,7 @@ export function render() {
 	if (B.editHooks) B.editHooks.afterRender();
 }
 
-// ---- A phone's screens ------------------------------------------------------
+// ---- A phone's and a touchscreen's screens ------------------------------------------------------
 
 const lastScreen = new Map();  // page -> the screen last shown there
 
@@ -403,6 +401,7 @@ export function showScreen(number) {
 	useScreens(allScreens(), number);
 	lastScreen.set(B.layout.view, number);
 	if (B.editHooks) B.editHooks.screenShown();
+	if (!panel) tellEdited();
 	render();
 	if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 	canvas.animate([{ translate: `${(number > from ? 1 : -1) * 60}% 0`, opacity: 0 }, { translate: "0 0", opacity: 1 }], { duration: 170, easing: "ease-out" });
@@ -410,7 +409,7 @@ export function showScreen(number) {
 
 function renderSwipeBar() {
 	const bar = document.getElementById("swipe_bar");
-	bar.hidden = B.device !== "phone";
+	bar.hidden = !hasScreens(B.device);
 	bar.classList.toggle("single", B.screens.length < 2);
 	const dots = document.getElementById("swipe_dots");
 	dots.textContent = "";
@@ -427,7 +426,7 @@ function renderSwipeBar() {
 function initSwipe() {
 	const canvas = document.getElementById("canvas");
 	const watch = (area, allowed) => watchSwipe(area, {
-		allowed: event => B.device === "phone" && B.screens.length > 1 && allowed(event),
+		allowed: event => hasScreens(B.device) && B.screens.length > 1 && allowed(event),
 		drag(dx) {
 			const end = dx < 0 ? B.screen === B.screens.length - 1 : B.screen === 0;
 			canvas.style.translate = `${end ? dx / 5 : dx}px 0`;  // nothing further that way: it only gives a little
@@ -460,6 +459,7 @@ document.addEventListener("viewchange", () => requestAnimationFrame(() => {
 let lastTileUpdate = 0, lastFastUpdate = 0;
 function updateInfoTiles(data) {
 	graphData.follow(data && data.graph);
+	fpsData.follow(data && data.fps);
 	activityData.follow(data && data.activity);
 	mapData.follow(data && data.map);
 	const now = Date.now(), all = now - lastTileUpdate >= 240;
@@ -473,7 +473,7 @@ function updateInfoTiles(data) {
 	}
 }
 
-const FIXED = ":scope > :is(.g-svg, .g-graph, .g-activity, .g-map)";  // a drawing of one size: nothing to fit again
+const FIXED = ":scope > :is(.g-svg, .g-graph, .g-flight, .g-activity, .g-map, .g-stack)";  // a drawing of one size: nothing to fit again
 function refreshTile(element, widget, info, all = true) {
 	let fitted = false;
 	for (const [box, part] of partsOf(element, widget)) {
@@ -485,7 +485,7 @@ function refreshTile(element, widget, info, all = true) {
 			fitted = true;
 		}
 	}
-	if (fitted) matchParts(element, widget);
+	if (fitted) quietParts(element, widget);
 }
 
 /** Point at a graph (or touch it): a line there, with the values of that moment. */
@@ -556,14 +556,55 @@ function setFollow(value) {
 	if (value) followPlayer();
 }
 
+// ---- The touchscreen window shows the page being edited for it ------------------------------------
+
+const editing = new BroadcastChannel("starboard-touch-edit");  // between this PC's windows only
+let told = "null", before = null;  // told: the last message sent; before: the part's own page while it shows the edited one
+
+/** The app's window tells what is being edited for the touchscreen: surface, page and screen, or null when that ends. */
+function tellEdited(again = false) {
+	const now = JSON.stringify(B.editing && isTouchLayout(B.device) ? { surface: B.surface, view: B.layout.view, screen: B.screen } : null);
+	if (now === told && !(again && now !== "null")) return;
+	told = now;
+	editing.postMessage(JSON.parse(now));
+}
+
+/** A part of the touchscreen window: show what is being edited, and its own page again afterwards. */
+async function showEdited(edited) {
+	const mine = edited && edited.surface === panel;
+	if (mine) {
+		if (before === null) before = B.layout.view;
+		lastScreen.set(edited.view, edited.screen);
+		if (B.layout.view !== edited.view) await showPage(edited.view, false);
+		else if (edited.screen < B.screens.length) showScreen(edited.screen);
+		else await showPage(edited.view, false);  // a new screen, not loaded yet
+	} else if (before !== null) {
+		const own = before;
+		before = null;
+		if (B.followGame && B.playerPage) followPlayer();
+		else if (own !== B.layout.view) showPage(own);
+	}
+}
+
+function initEdited() {
+	if (!panel) {
+		editing.onmessage = ({ data }) => { if (data === "what") tellEdited(true); };
+		addEventListener("pagehide", () => { if (told !== "null") editing.postMessage(null); });
+		return;
+	}
+	let chain = Promise.resolve();  // one after the other: a page still loading must not win over a newer one
+	editing.onmessage = ({ data }) => { if (data !== "what") chain = chain.then(() => showEdited(data)).catch(error => toast(error.message)); };
+	editing.postMessage("what");
+}
+
 function followPlayer() {
-	if (!B.followGame || B.editing || !B.playerPage) return;
+	if (!B.followGame || B.editing || before !== null || !B.playerPage) return;
 	const page = B.pages.find(item => item.id === B.playerPage);
 	if (page && page.view !== B.layout.view) showPage(page.view);
 }
 
 let pageRequest = 0;
-export async function showPage(view) {
+export async function showPage(view, remember = before === null) {
 	const surface = B.surface;
 	if (B.editHooks) await B.editHooks.flush();  // never lose an edit on the old page
 	if (surface !== B.surface) return;  // the view changed meanwhile: this page belongs to the other one
@@ -577,11 +618,12 @@ export async function showPage(view) {
 	}
 	if (request !== pageRequest || surface !== B.surface) return;  // a newer switch, or a view switch, won
 	adoptLayout(loaded, view, lastScreen.get(view) || 0);
-	if (surface) {
+	if (surface && remember) {
 		surfaceState[surface].view = view;
 		localStorage.setItem(SURFACES[surface].savedKey, view);
 	}
 	if (B.editHooks) B.editHooks.pageLoaded();
+	if (!panel) tellEdited();
 	renderPageBar();
 	render();
 }
@@ -655,6 +697,7 @@ export function setDevice(device) {
 	return showPage(B.layout.view);
 }
 
+let layoutsSeen;
 export function initButtons() {
 	initSwipe();
 	initGraphHover();
@@ -663,20 +706,23 @@ export function initButtons() {
 	let pressed = null;
 	document.getElementById("canvas").addEventListener("pointerdown", event => { pressed = [event.clientX, event.clientY]; });
 	document.getElementById("canvas").addEventListener("click", event => {
-		if (B.editing || !event.target.closest(".g-map") || pressed && Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) > 8) return;
+		if (B.editing || panel || !event.target.closest(".g-map") || pressed && Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) > 8) return;
 		document.dispatchEvent(new CustomEvent("openmap"));
 	});
-	B.device = isPhone() ? "phone" : "tablet";  // settings (phone width) are loaded by now
+	B.device = ownDevice();  // settings (phone width) are loaded by now
 	document.getElementById("page_follow").addEventListener("click", () => setFollow(!B.followGame));
 	document.getElementById("page_select").addEventListener("change", event => {
 		const page = B.pages.find(item => item.view === event.target.value);
 		if (page) pickPage(page);
 	});
 	window.addEventListener("devicechange", () => {
-		if (!B.editing) setDevice(isPhone() ? "phone" : "tablet");
+		if (!B.editing) setDevice(ownDevice());
 	});
 	document.getElementById("view_buttons").dataset.device = B.device;
 	onTelemetry(data => {
+		// Edited in the app's window or on another device: the touchscreen shows it at once.
+		if (panel && B.surface && layoutsSeen !== undefined && data.layouts !== layoutsSeen) showPage(B.layout.view);
+		layoutsSeen = data.layouts;
 		updateButtonStates(data.states);
 		updateInfoTiles(data);
 		for (const [name, surface] of Object.entries(SURFACES)) {
@@ -693,4 +739,4 @@ export function initButtons() {
 	loadStateSources();
 }
 
-export { followPlayer, renderPageBar };
+export { followPlayer, initEdited, renderPageBar, tellEdited };

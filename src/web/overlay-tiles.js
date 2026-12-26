@@ -1,7 +1,7 @@
 // Every overlay tile: its name, group, width and own settings. Pure: Node tests import it.
 // A widget keeps only what differs from the defaults, as opts: { key: value } (like the info tiles' parts).
 // Settings: { key, label, type: "toggle" | "range" | "choice", def, ... }. `when` { key: value } shows one only while
-// another has that value. A `def` may be a function of the app's settings: settings that were shared by all tiles
+// another has that value, `any` [keys] while one of those is on. A `def` may be a function of the app's settings: settings that were shared by all tiles
 // before (2026-12-23) stay what the player had chosen.
 
 import { TIMES } from "./graph.js";
@@ -65,6 +65,9 @@ export const OVERLAY_TILES = {
 	graph: { label: "Flight graph", group: "Flight", slots: 2, options: [TEXT, T("speed", "Speed"), T("altitude", "Altitude", false), T("ground", "Above ground", false), T("value", "Value now"),
 		T("high", "Highest", false), T("average", "Average", false), T("grid", "Grid", false), T("marks", "Event marks", false),
 		C("seconds", "Time", TIMES.map(([seconds, name]) => [String(seconds), name]), "30"), C("unit", "Speed in", [["ms", "m/s"], ["kmh", "km/h"]]), T("landed", "Also while landed")] },
+	// `high`: times the usual height. Without a panel behind it, so nothing covers the middle.
+	flight_display: { label: "Flight display", group: "Flight", slots: 3, high: 2, bare: true, options: [TEXT, T("speed", "Speed"), T("altitude", "Altitude"), T("heading", "Heading"), T("ground", "Height above ground"), T("low", "\"Too low\" warning"),
+		C("unit", "Speed in", [["ms", "m/s"], ["kmh", "km/h"]]), R("warn", "Warns", 3, 20, 1, "s before", 8, { when: { low: true } }), T("landed", "Also while landed")] },
 	landing: { label: "Landing", group: "Flight", slots: 3, options: [TEXT, T("bar", "Height bar"), T("ground", "Height"), T("sink", "Sink rate"), T("gear", "Gear"),
 		R("below", "Shows under", 50, 2000, 50, "m", 500), R("slower", "and slower than", 30, 500, 10, "m/s", 150), R("stay", "Stays after landing", 0, 60, 1, "s", 5),
 		T("gearwarn", "Gear warning"), R("gearbelow", "Gear warning under", 20, 500, 10, "m", 150, { when: { gearwarn: true } }), R("fast", "\"Too fast\" from", 1, 10, 1, "s before", 3), T("geardown", "Gear left down")] },
@@ -83,7 +86,9 @@ export const OVERLAY_TILES = {
 	crime: { label: "CrimeStat", group: "Other", options: [SYMBOL, RING, VALUE, C("show", "Shows", [["wanted", "When wanted"], ["always", "Always"]])] },
 	time: { label: "Time", group: "Other", slots: 3, options: [TEXT, T("clock", "Clock"), T("played", "Time played"), C("hours", "Clock", [["24", "24 h"], ["12", "12 h"]]), T("seconds", "Seconds", false)] },
 	// Performance (sent only while the game's telemetry debug info is on)
-	performance: { label: "Game performance", group: "Performance", slots: 3, options: [TEXT, T("fps", "FPS"), T("frame", "Frame time"), T("slowest", "Slowest part"), ...WHEN_BAD,
+	performance: { label: "Game performance", group: "Performance", slots: 3, options: [TEXT, T("fps", "FPS"), T("frame", "Frame time"), T("slowest", "Slowest part"),
+		T("high", "Highest", false), T("low", "Lowest", false), T("low1", "1% low", false), T("graph", "Graph", false),
+		C("seconds", "Time", TIMES.map(([seconds, name]) => [String(seconds), name]), "60", { any: ["graph", "high", "low", "low1"] }), ...WHEN_BAD,
 		R("warn", "Yellow under", 10, 240, 5, "FPS", 50), R("bad", "Red under", 5, 240, 5, "FPS", 25)] },
 	network: { label: "Network", group: "Performance", slots: 4, options: [TEXT, T("ping", "Ping"), T("loss", "Packet loss"), T("down", "Received"), T("up", "Sent"), ...WHEN_BAD,
 		R("warn", "Ping yellow over", 20, 400, 10, "ms", 60), R("bad", "Ping red over", 20, 600, 10, "ms", 120), R("losswarn", "Loss yellow over", 0, 20, 1, "%", 1), R("lossbad", "Loss red over", 0, 50, 1, "%", 5)] },
@@ -104,7 +109,9 @@ export const COLORS = { blue: "#a5baf2", white: "#eef4fb", green: "#8fe0a8", amb
 
 export const GROUPS = [...new Set(Object.values(OVERLAY_TILES).map(tile => tile.group))];
 export const tileLabel = tile => (OVERLAY_TILES[tile] || { label: tile }).label;
-export const optionsOf = tile => [...(OVERLAY_TILES[tile] ? OVERLAY_TILES[tile].options : []), ...LOOK_OPTIONS];
+const BARE_LOOK = LOOK_OPTIONS.map(option => option.key === "panel" ? { ...option, def: false } : option);
+export const isLook = option => LOOK_OPTIONS.includes(option) || BARE_LOOK.includes(option);
+export const optionsOf = tile => [...(OVERLAY_TILES[tile] ? OVERLAY_TILES[tile].options : []), ...(OVERLAY_TILES[tile] && OVERLAY_TILES[tile].bare ? BARE_LOOK : LOOK_OPTIONS)];
 export const defaultOf = (option, settings = {}) => typeof option.def === "function" ? option.def(settings) : option.def;
 
 /** A stored value that still makes sense for its setting, or undefined. */
@@ -132,5 +139,5 @@ export function setOption(widget, key, value, settings = {}) {
 
 /** The settings to offer now: those that depend on another one only while it has the right value. */
 export function offeredOptions(tile, values) {
-	return optionsOf(tile).filter(option => !option.when || Object.entries(option.when).every(([key, value]) => values[key] === value));
+	return optionsOf(tile).filter(option => (!option.when || Object.entries(option.when).every(([key, value]) => values[key] === value)) && (!option.any || option.any.some(key => values[key])));
 }
