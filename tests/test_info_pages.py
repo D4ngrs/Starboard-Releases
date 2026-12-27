@@ -70,7 +70,7 @@ def test_default_contents():
 	tiles = {p["id"]: p["tiles"] for p in INFO_PAGES}
 	assert tiles["on_foot"][0] == "position"
 	assert set(tiles["scm"]) == {"shields", "flight", "fuel", "health", "location", "heart"}
-	assert set(tiles["nav"]) == {"fuel", "flight", "contract", "health", "location", "heart"}
+	assert set(tiles["nav"]) == {"fuel", "flight", "quantum", "health", "location", "heart"}
 
 
 def on_grid(widget):

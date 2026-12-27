@@ -38,12 +38,12 @@ export async function api(path, { method = "GET", body } = {}) {
 	return data;
 }
 
-/** Failure message at the bottom of the screen; the same message is never shown twice at once. */
-export function toast(message) {
+/** Message at the bottom of the screen: a failure, or with `good` something that worked. The same message is never shown twice at once. */
+export function toast(message, good = false) {
 	const box = document.getElementById("toasts");
 	if ([...box.children].some(item => item.textContent === message)) return;
 	const item = document.createElement("div");
-	item.className = "toast";
+	item.className = good ? "toast good" : "toast";
 	item.textContent = message;
 	box.appendChild(item);
 	setTimeout(() => item.classList.add("leaving"), 3600);

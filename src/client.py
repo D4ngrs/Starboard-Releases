@@ -127,7 +127,8 @@ def mock_frames():
 		time.sleep(0.05)
 
 
-def telemetry_frames(passphrase):
+def telemetry_frames(passphrase, refused=None):
+	"""The game's frames, for as long as it takes. `refused()` is called when the passphrase is wrong, which ends it."""
 	while True:
 		channel = grpc.insecure_channel(ADDRESS)
 		stub = api_pb2_grpc.GameTelemetryServiceStub(channel)
@@ -140,6 +141,8 @@ def telemetry_frames(passphrase):
 			code = error.code()
 			if code == grpc.StatusCode.UNAUTHENTICATED:
 				print("UNAUTHENTICATED: wrong or regenerated passphrase; set the new SC_PASSPHRASE")
+				if refused:
+					refused()
 				return
 			if code == grpc.StatusCode.RESOURCE_EXHAUSTED:
 				print("RESOURCE_EXHAUSTED: waiting 1 s before retry")

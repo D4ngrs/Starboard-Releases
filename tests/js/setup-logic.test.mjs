@@ -1,6 +1,6 @@
 // Run by tests/test_snap_js.py with Node. First-run setup and app state in Settings (src/web/setup-logic.js).
 import assert from "node:assert/strict";
-import { choices, needsWelcome, overlayText, processText, ready, setupSteps, unfinished, uptime, versionText } from "../../src/web/setup-logic.js";
+import { choices, connectionNote, guideScreens, needsWelcome, overlayText, processText, ready, setupSteps, startScreen, unfinished, uptime, versionText } from "../../src/web/setup-logic.js";
 
 const status = { game_p4k: null, installs: [], assets: "missing", progress: null, passphrase_set: false, error: null, missing: [] };
 
@@ -36,6 +36,18 @@ assert.equal(needsWelcome(needed, { finished: true, later: false }), false);
 assert.equal(needsWelcome(all, { finished: false, later: false }), false);
 assert.equal(needsWelcome([], { finished: false, later: false }), false);
 assert.deepEqual([ready(none), ready(needed), ready(all), ready([])], [false, true, true, false]);
+
+// The guide: one screen per question, opened at the start or at what is missing.
+const allow = { hudTask: false, offersOverlay: true }, has = (assets, passphrase_set) => ({ ...status, assets: assets ? "ok" : "missing", passphrase_set });
+assert.deepEqual(guideScreens(status, allow), ["welcome", "game", "switches", "passphrase", "overlay", "ready"]);
+assert.equal(guideScreens(status, { hudTask: true }).includes("overlay"), false);
+assert.deepEqual([has(false, false), has(true, false), has(false, true), has(true, true)].map(s => startScreen(s, allow)), ["welcome", "switches", "game", "overlay"]);
+assert.equal(startScreen(has(true, true), { hudTask: true }), "ready");
+assert.equal(startScreen(has(true, true), allow, true), "welcome");
+assert.deepEqual(["ok", "wrong", "off", "none", null].map(state => connectionNote(state).state), ["good", "bad", "warn", "", ""]);
+assert.notEqual(connectionNote("off").text, connectionNote("off", { last: true }).text);
+assert.equal(connectionNote("off", { last: true }).state, "");  // the game isn't running yet: no warning
+assert.deepEqual([true, false, null].map(debug => connectionNote("ok", { debug }).state), ["good", "warn", "good"]);
 
 // The version, and which of two copies on one PC this is.
 assert.equal(versionText({ version: "0.1.2", packaged: true }), "0.1.2");

@@ -57,7 +57,7 @@ export function stepFrom(ids, current, step) {
 	return ids[(Math.max(0, ids.indexOf(current)) + step + ids.length) % ids.length];
 }
 
-const VIEW_NAMES = { home: "", buttons: "Buttons", info: "Info", overlay: "Overlay", settings: "Settings" };
+const VIEW_NAMES = { home: "", buttons: "Buttons", info: "Info", overlay: "Overlay", map: "Map", history: "History", settings: "Settings", help: "Help" };
 
 function setDock(open) {
 	document.documentElement.classList.toggle("dock-open", open);

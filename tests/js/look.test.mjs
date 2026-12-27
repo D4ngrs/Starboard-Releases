@@ -12,19 +12,19 @@ assert.deepEqual(insideScreen(100, 100, 268, 180, 1280, 720), [100, 100]);
 assert.deepEqual(insideScreen(100, 100, 500, 180, 375, 720), [8, 100]);
 
 // The tour: its steps, the lit area and the card beside it
-const { NEWS, NEW_TILES, newFirst, newsSteps, placeCard, tourDue, tourSteps, union } = await import("../../src/web/tour-logic.js");
+const { NEWS, NEW_TILES, newFirst, firstLook, newsSteps, placeCard, tourDue, tourSteps, union } = await import("../../src/web/tour-logic.js");
 const desk = tourSteps(false), phone = tourSteps(true);
-assert.deepEqual([...new Set(desk.map(step => step.view))], ["home", "buttons", "info", "overlay", "map", "history", "settings"]);
+assert.deepEqual([...new Set(desk.map(step => step.view))], ["home", "info", "overlay", "map", "history", "settings", "help"]);
 assert.ok(phone.length < desk.length && !phone.some(step => step.targets.includes("#edit_start")));
 assert.deepEqual(desk.filter(step => step.tryIt).map(step => step.targets), [["#settings_look"]]);  // nothing else can be pressed
 // The short tour after an update with big changes: the touchscreen first; edit mode only on Info
 const news = newsSteps(false);
-assert.deepEqual(news.slice(1, -1).map(step => step.title), ["Touchscreen window", "Flight display", "In the overlay too", "Custom tiles"]);
-assert.deepEqual(newsSteps(true).map(step => step.view), ["home", "overlay", "settings"]);
+assert.deepEqual(news.slice(1, -1).map(step => step.title), ["The Help page", "Touchscreen window"]);
+assert.deepEqual(newsSteps(true).map(step => step.view), ["home", "help", "help"]);
 assert.ok([...desk, ...news].every(step => !step.edit || step.view === "info" && step.desktop));
 for (const steps of [desk, phone]) assert.ok(steps.some(step => step.targets.includes("#settings_keys")));
 assert.ok(desk.some(step => step.title === "Custom tiles"));
-assert.deepEqual(newFirst(["speed", "flight_display", "fuel"], "info"), ["flight_display", "speed", "fuel"]);
+assert.deepEqual(newFirst(["speed", ...NEW_TILES.info, "fuel"], "info"), [...NEW_TILES.info, "speed", "fuel"]);
 const { TILES } = await import("../../src/web/tiles.js"), { OVERLAY_TILES } = await import("../../src/web/overlay-tiles.js");
 assert.ok(NEW_TILES.info.every(id => TILES[id]) && NEW_TILES.overlay.every(id => OVERLAY_TILES[id]));
 assert.equal(tourDue(null, true), "full");   // the first start
@@ -32,6 +32,11 @@ assert.equal(tourDue(null, false), null);    // never set up here, such as a tab
 assert.equal(tourDue("1", false), "news");   // had the tour of an older version
 assert.equal(tourDue("0.5", true), "news");
 assert.equal(tourDue(NEWS, false), null);
+// The first look at a page: three pages have one, with the user's own keys
+assert.deepEqual(["home", "buttons", "info", "overlay", "map", "history", "settings", "help"].filter(view => firstLook(view, false)), ["overlay", "map", "history"]);
+const overlayLook = (phone, keys) => firstLook("overlay", phone, keys).text.join(" ");
+assert.match(overlayLook(false, { toggle: "F8", edit: "" }), /playing, F8 hides and shows the overlay\.$/);
+assert.doesNotMatch(overlayLook(false, {}) + overlayLook(true, { toggle: "F9", edit: "F10" }), /playing|undefined/);
 const bounds = { left: 0, top: 50, right: 1000, bottom: 700 };
 assert.deepEqual(union([{ left: 100, top: 60, right: 200, bottom: 90 }, { left: 300, top: 70, right: 400, bottom: 2000 }], bounds, 8), { left: 92, top: 52, right: 408, bottom: 700 });
 assert.equal(union([], bounds, 8), null);

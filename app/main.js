@@ -290,6 +290,7 @@ function runApp() {
 		handle("starboard:touchState", () => touch.state());
 		handle("starboard:touchApply", () => touch.update());
 		handle("starboard:touchPreview", shape => touch.preview(shape));
+		handle("starboard:touchShowApp", () => showWindow());  // Edit was tapped on the touchscreen
 		handle("starboard:networkAllowed", () => tasks.networkAllowed());
 		handle("starboard:allowNetwork", () => tasks.allowNetwork(backend.PORT).catch(() => false));
 		// Off by default (user); a normal login start: the app needs no admin rights.
@@ -419,7 +420,7 @@ function runApp() {
 		startAll();
 		watchGame();
 		if (updater) {
-			updater.clean();  // the setup file this version came from
+			updater.cleanInstalled();  // the setup file this version came from
 			updater.on("state", state => { if (win && !win.isDestroyed()) win.webContents.send("starboard:update", state); });
 			setTimeout(() => updater.check(), 10000);
 			setInterval(() => updater.check(), 6 * 3600 * 1000);

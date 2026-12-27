@@ -1,14 +1,17 @@
 // Boot: views, the connection chip and the AFK strip. Each view lives in its own module.
 import { api, connect, loadSettings, onConnection, onTelemetry, panel, toast } from "./core.js";
-import { currentPage, initButtons, initEdited, setSurface } from "./buttons.js";
+import { askToEdit, currentPage, initButtons, initEdited, setSurface } from "./buttons.js";
+import { touchControls } from "./touch-screen.js";
 import { THEMES, currentDesign, currentTheme, stepFrom } from "./look.js";
 import { initEditor } from "./editor.js";
 import { initOverlayTab } from "./overlay-tab.js";
 import { initSettings } from "./settings.js";
+import { initFirstLook } from "./first-look.js";
+import { initHelp } from "./help.js";
 import { initHistory } from "./history.js";
 import { initMap } from "./map.js";
-import { returnView, startSetup } from "./setup.js";
-import { startDueTour, startTour } from "./tour.js";
+import { openSetup, returnView, startSetup } from "./setup.js";
+import { startDueTour, startTour, tourSeen } from "./tour.js";
 import { initLook } from "./look.js";
 import { initHomeBackground } from "./home-bg.js";
 import "./scan-entry.js";
@@ -17,9 +20,9 @@ import { makerLogo } from "./makers.js";
 
 initLook();  // before anything draws: theme and sidebar
 
-const VIEWS = ["home", "buttons", "info", "overlay", "map", "history", "settings"];
+const VIEWS = ["home", "buttons", "info", "overlay", "map", "history", "settings", "help"];
 // Buttons and Info share one section: the page panel, switched between button pages and info pages.
-const SECTION = { home: "view_home", buttons: "view_buttons", info: "view_buttons", overlay: "view_overlay", map: "view_map", history: "view_history", settings: "view_settings" };
+const SECTION = { home: "view_home", buttons: "view_buttons", info: "view_buttons", overlay: "view_overlay", map: "view_map", history: "view_history", settings: "view_settings", help: "view_help" };
 const viewHandlers = {
 	buttons: () => setSurface("buttons"),
 	info: () => setSurface("info"),
@@ -78,13 +81,14 @@ const HOME_NOTES = {
 function initHome() {
 	const box = document.getElementById("home_cards");
 	document.getElementById("home_setup").addEventListener("click", () => {
+		if (openSetup()) return;  // the app window; elsewhere the Setup card
 		showView("settings");
 		document.getElementById("settings_setup").scrollIntoView({ block: "start" });
 	});
 	document.addEventListener("viewchange", event => { if (event.detail === "home") { fillHomeLive(); fillHomeHistory(); } });
 	for (const source of document.querySelectorAll("#view_switch button")) {
 		const view = source.dataset.view;
-		if (view === "home") continue;
+		if (view === "home" || view === "help") continue;
 		const card = document.createElement("button");
 		card.type = "button";
 		card.className = "home-card";
@@ -232,6 +236,7 @@ function updateStatusChip() {
 	let text = "";
 	if (!socketUp) text = "Starboard not reachable";
 	else if (lastData && lastData.game === "missing passphrase") text = "No telemetry passphrase";
+	else if (lastData && lastData.game === "wrong passphrase") text = "Wrong passphrase";
 	else if (lastData && lastData.frozen && lastData.game === "GAME_STATE_IN_GAME") text = "No updates from the game";
 	else if (lastData && !lastData.game.startsWith("GAME_STATE_")) text = "Game not connected";
 	chip.textContent = text;
@@ -329,14 +334,43 @@ async function pollAfk() {
 }
 
 /** A part of the touchscreen window (touch-page.js): only its view, without the bars, the menu and the other sections. */
+/** "Edit" on the touchscreen opens the page on the PC. While the game runs it takes two taps, as that leaves the game. */
+function panelEdit() {
+	const button = document.createElement("button"), label = document.createElement("span");
+	let timer = null;
+	const ask = on => {
+		clearTimeout(timer);
+		button.classList.toggle("sure", on);
+		label.textContent = on ? "Leaves the game: tap again" : "Edit";
+		if (on) timer = setTimeout(() => ask(false), 3000);
+	};
+	button.type = "button";
+	button.id = "touch_edit";
+	button.title = "Edit this page on your PC";
+	button.append(label);
+	ask(false);
+	button.addEventListener("click", () => {
+		if (gameLive() && !lastData.demo && !button.classList.contains("sure")) return ask(true);
+		ask(false);
+		askToEdit();
+	});
+	return button;
+}
+
 function bootPanel() {
 	const bar = document.querySelector("#view_buttons .pagebar");
+	const asked = new URLSearchParams(location.search);
+	const name = document.createElement("span");
+	name.className = "panel-name";
+	name.textContent = panel === "info" ? "Info" : "Buttons";
+	bar.prepend(name);
+	if (asked.has("status")) bar.append(document.getElementById("afk_strip"), document.getElementById("light_game"));
 	bar.append(document.getElementById("swipe_bar"));  // in the bar, so it takes no height
-	if (new URLSearchParams(location.search).has("status")) bar.append(document.getElementById("afk_strip"), document.getElementById("light_game"));
+	if (asked.has("edit")) bar.append(panelEdit());
 	loadWordmarkFont();
 	initButtons();
 	onConnection(up => { socketUp = up; updateStatusChip(); });
-	onTelemetry(data => { lastData = data; updateStatusChip(); });
+	onTelemetry(data => { lastData = data; dataAt = Date.now(); updateStatusChip(); });
 	connect();
 	document.getElementById("view_buttons").hidden = false;
 	setSurface(panel).then(initEdited);
@@ -348,6 +382,7 @@ async function boot() {  // the setup screen, if needed, comes before the first 
 	await loadSettings();
 	if (panel) return bootPanel();
 	initViewSwitch();
+	initFirstLook(tourSeen());
 	initHome();
 	initHomeBackground();
 	loadWordmarkFont();
@@ -357,8 +392,16 @@ async function boot() {  // the setup screen, if needed, comes before the first 
 	viewHandlers.overlay = initOverlayTab(onTelemetry);
 	viewHandlers.map = initMap();
 	document.addEventListener("openmap", () => showView("map"));
+	document.addEventListener("edittouch", ({ detail }) => {
+		if (touchControls()) touchControls().showApp();
+		if (document.querySelector(".welcome, .tour-card")) return;
+		showView(detail.surface);
+		document.dispatchEvent(new CustomEvent("edittouchpage", { detail }));
+	});
 	viewHandlers.history = initHistory();
 	viewHandlers.settings = initSettings();
+	viewHandlers.help = initHelp(showView);
+	document.getElementById("settings_help").addEventListener("click", () => showView("help"));
 	onConnection(up => { socketUp = up; updateStatusChip(); updateDemoButton(); });
 	onTelemetry(data => { lastData = data; dataAt = Date.now(); updateStatusChip(); updateDemoButton(); });
 	setInterval(updateDemoButton, 1000);
@@ -369,7 +412,7 @@ async function boot() {  // the setup screen, if needed, comes before the first 
 	// The app opens on Home; a ?view= link opens its own view.
 	const back = returnView();
 	document.addEventListener("starttour", event => startTour(showView, event.detail === "news"));
-	document.addEventListener("setupfinished", () => startDueTour(showView, { setup: true }));
+	document.addEventListener("setupfinished", event => startDueTour(showView, { setup: true, keepDemo: Boolean(event.detail && event.detail.keepDemo) }));
 	await startSetup();
 	showView(asked ? (asked.startsWith("info:") ? "info" : "buttons") : back || "home");
 	// After an update with big changes: the short tour, once the first values say whether the game runs (then it waits for another start).

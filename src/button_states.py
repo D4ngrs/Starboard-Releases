@@ -6,16 +6,16 @@ is one button per toggle and no picking of an icon per state.
 The SCK3 pack draws "on" as a filled grey tile and "off" as an outline. A
 source with one icon for both states gets an accent ring on the page when on.
 
-off_action: some game actions only switch a mode on (v_set_scan_mode). For
-those, a press while the mode is already on sends off_action instead, so the
-button toggles like the in-game key does.
+leave: some game actions only switch a mode on (v_set_scan_mode). For those,
+a press while the mode is already on leaves it instead (src/seat_modes.py), so
+the button toggles like the in-game key does.
 """
 
 from sc.game.telemetry.v1 import types_pb2
 
 # id: key in the frame's "states"; actions: game actions that pick this source automatically;
 # icons: state value -> icon name; active: states drawn as on; moving: states in transition;
-# off_action: action sent instead when a button of this source is pressed while on.
+# leave: a press while on leaves the mode, instead of sending the button's action.
 
 
 def on_off_source(id, label, actions, on_icon, off_icon=None, **extra):
@@ -151,8 +151,8 @@ STATE_SOURCES = [
 	on_off_source("weapon_ui_scale", "Weapon UI scale", ["v_weapon_ui_scale_toggle", "v_weapon_ui_scale_on", "v_weapon_ui_scale_off"], None),
 	# Quantum drive: on while spooling or travelling
 	on_off_source("quantum_drive", "Quantum drive", ["v_toggle_qdrive_engagement"], "vehicles-seat-operator-modes_qt-mode-icon"),
-	# Operator modes: set-only actions that toggle back to flight mode
-	*[on_off_source(id, label, [action], icon, off_action="v_set_flight_mode") for id, label, action, icon, _ in OPERATOR_MODES],
+	# Operator modes: their actions only switch on
+	*[on_off_source(id, label, [action], icon, leave=True) for id, label, action, icon, _ in OPERATOR_MODES],
 	on_off_source("flight_mode", "Flight mode", ["v_set_flight_mode"], "vehicles-seat-operator-modes_flight-mode-icon"),
 ]
 

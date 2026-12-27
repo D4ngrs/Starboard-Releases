@@ -3,7 +3,9 @@ import { api, el, onConnection, onTelemetry, settings, toast, updateDevice } fro
 import { keyRows } from "./keys.js";
 import { DESIGNS, THEMES, applyDesign, applyTheme, currentDesign, currentTheme } from "./look.js";
 import { openLookWindow } from "./look-window.js";
+import { ask } from "./popup.js";
 import { openScanAreas } from "./scan-areas.js";
+import { guideAgain } from "./touch-guide.js";
 import { touchControls } from "./touch-screen.js";
 import { fillFirewall, initSetup, refreshSetup } from "./setup.js";
 
@@ -110,6 +112,7 @@ function connectionText() {
 	if (!socketUp) return "Starboard not reachable";
 	if (!lastData) return "Waiting…";
 	if (lastData.game === "missing passphrase") return "No passphrase set";
+	if (lastData.game === "wrong passphrase") return "Wrong passphrase: compare it with the one in the game";
 	if (!lastData.game.startsWith("GAME_STATE_")) return "Not connected";
 	if (lastData.demo) return "Demo playing, not connected";
 	if (lastData.frozen) return "Connected · no updates from the game";
@@ -120,11 +123,10 @@ function build() {
 	const view = $("view_settings");
 	view.textContent = "";
 	const head = el("div", "settings-head");
-	const tour = el("button", "", "Show the tour");
-	tour.type = "button";
-	tour.id = "settings_tour";
-	tour.addEventListener("click", () => document.dispatchEvent(new Event("starttour")));
-	head.append(el("h1", "page-title view-title", "Settings"), tour);
+	const help = el("button", "", "Help");  // on a phone, whose bar has no room for it (app.css); app.js opens it
+	help.type = "button";
+	help.id = "settings_help";
+	head.append(el("h1", "page-title view-title", "Settings"), help);
 	view.appendChild(head);
 	// Two columns with room, one below the other without (app.css). Each card stays in its column.
 	const grid = el("div", "settings-grid"), left = el("div", "settings-column"), right = el("div", "settings-column");
@@ -181,7 +183,7 @@ function build() {
 	passRow.append(passphrase, show);
 	const envNote = el("p", "setting-note", "Set by the SC_PASSPHRASE environment variable");
 	envNote.id = "settings_env_note";
-	const hint = el("p", "setting-note", "The game shows the passphrase in its telemetry settings. Enter the new one here when it changes.");
+	const hint = el("p", "setting-note", "In the game: Options, last tab, at the very end; a click there copies it. Nothing there yet? Click “Regenerate” there once. Enter the new one here when it changes.");
 	const theme = el("select", "theme-select");
 	for (const t of THEMES) theme.add(new Option(t.name, t.id));
 	theme.value = currentTheme();
@@ -229,7 +231,7 @@ function build() {
 	wipe.type = "button";
 	wipe.id = "settings_history_delete";
 	wipe.addEventListener("click", async () => {
-		if (!confirm("Delete everything saved from your play sessions? This can't be undone.")) return;
+		if (!await ask("Delete your history?", "Everything saved from your play sessions is deleted. This can't be undone.", "Delete", { danger: true })) return;
 		try {
 			showHistory(await api("/api/history", { method: "DELETE" }));
 		} catch (error) {
@@ -258,11 +260,20 @@ function build() {
 		button.addEventListener("click", () => previewTouch(settings.touch_preview === shape ? "" : shape));
 		previews.append(button);
 	}
+	const guide = el("button", "", "Show the guide again");
+	guide.type = "button";
+	guide.id = "settings_touch_guide";
+	guide.addEventListener("click", async () => {
+		guideAgain();
+		const { open, preview } = await touchControls().state();
+		toast(open ? "The guide is open on your touchscreen" : preview ? "The guide is open in the preview" : "The guide appears the next time you open this window", true);
+	});
 	const touchCard = named("settings_touch", section("Touchscreen window", touchState,
 		field("Open on a touchscreen", toggle("touch_window"), "Fills a second screen, such as the Corsair Xeneon Edge. The game keeps your keyboard and mouse when you tap."),
 		field("Show", choice("touch_show", [["both", "Buttons and info"], ["buttons", "Only buttons"], ["info", "Only info"]]), "Side by side and alone each keep their own layout. To change one: edit a page and pick Touchscreen."),
 		field("Screen", touchScreen),
 		field("Preview", previews, "Shows a Xeneon Edge in a window on this screen, with the demo while the game isn't running"),
+		field("Guide", guide, "Explains the touchscreen window step by step, right on that screen"),
 	));
 	touchCard.hidden = !touchControls();  // only the app on this PC can open it
 	right.appendChild(touchCard);
@@ -352,7 +363,7 @@ function fillLanLink() {
 	const renew = el("button", "ghost danger", "New link");
 	renew.type = "button";
 	renew.addEventListener("click", async () => {
-		if (!confirm("Make a new link? Devices using the old link stop working.")) return;
+		if (!await ask("Make a new link?", "Devices using the old link stop working until you give them the new one.", "New link")) return;
 		try {
 			const { token } = await api("/api/settings/new-token", { method: "POST" });
 			// This page's address still carries the old token: reload with the new one.

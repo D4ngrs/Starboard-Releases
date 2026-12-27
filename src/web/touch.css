@@ -1,6 +1,6 @@
 /* The touchscreen window (touch.html): one or two parts of the web app, side by side, or one above the other upright. */
 html, body { height: 100%; margin: 0; overflow: hidden; }  /* the design's background (theme.css), once behind both parts: they have none (app.css) */
-main { display: flex; height: 100%; }
+main { position: relative; display: flex; height: 100%; }
 iframe { flex: 1; min-width: 0; min-height: 0; border: 0; }
 iframe + iframe { border-left: 1px solid var(--line); }
 @media (orientation: portrait) { main { flex-direction: column; } iframe + iframe { border-left: 0; border-top: 1px solid var(--line); } }
@@ -10,3 +10,15 @@ body.preview main { transform-origin: 0 0; }
 #touch_close[hidden] { display: none; }
 #touch_close.sure { border-color: var(--line); background: var(--surface-3); color: var(--ink); }
 #touch_close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+
+/* The guide (touch-guide.js): dimmed page, what a step is about lit up, a card with large buttons. */
+.guide { position: absolute; inset: 0; z-index: 5; overflow: hidden; background: rgba(0, 0, 0, 0.6); font-family: var(--font-sans); }
+.guide-light { position: absolute; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 12px; }
+.guide-light[hidden], .guide button[hidden] { display: none; }
+.guide-card { position: absolute; transform: translate(-50%, -50%); box-sizing: border-box; width: 560px; max-width: calc(100% - 32px); padding: 24px 28px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-1); color: var(--ink); }
+.guide-card h2 { margin: 0 0 8px; font-size: 26px; line-height: 32px; font-weight: 600; }
+.guide-card p { margin: 0 0 20px; color: var(--ink-muted); font-size: 19px; line-height: 28px; }
+.guide-actions { display: flex; align-items: center; gap: 10px; }
+.guide-count { margin-right: auto; color: var(--ink-subtle); font-size: 16px; }
+.guide-actions button { min-width: 88px; height: 52px; padding: 0 18px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--ink); font: 600 17px var(--font-sans); }
+.guide-actions .primary { border-color: transparent; background: var(--accent); color: var(--accent-ink); }

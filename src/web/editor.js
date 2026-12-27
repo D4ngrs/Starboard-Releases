@@ -5,7 +5,7 @@ import { GRID, api, el, iconUrl, isPhone, ownDevice, settings, toast } from "./c
 import { editedTouchDevice, hasScreens, isTouchLayout, touchControls } from "./touch-screen.js";
 import {
 	B, SHIP_TILES, adoptLayout, allScreens, applyPanelSize, currentPage, deviceCols, followPlayer, neededCols, normalizeWidget, render, setDevice, setSurface,
-	showScreen, stateSuppliesIcons, tellEdited, useScreens, widgetIconName, widgetSource, drawTile,
+	showPage, showScreen, stateSuppliesIcons, tellEdited, useScreens, widgetIconName, widgetSource, drawTile,
 } from "./buttons.js";
 import { safetyTaps } from "./safety.js";
 import { TILES, TILE_GROUPS, labelOf, leftOut, usualSize } from "./tiles.js";
@@ -20,6 +20,8 @@ import { NEW_TILES, newFirst } from "./tour-logic.js";
 import { AUTO_MODES, partValue, setPart } from "./tile-text.js";
 import { inBox, moveGroup } from "./group.js";
 import { track } from "./track.js";
+import { ask } from "./popup.js";
+import { isPractice, keepPractice } from "./practice.js";
 import { makeWay } from "./way.js";
 
 const SIZES = { S: [3, 3], M: [4, 4], L: [6, 6], Wide: [8, 4] };
@@ -241,6 +243,10 @@ async function persist() {
 	if (hasScreens(device)) {
 		body.screens = allScreens().length;
 		body.widgets = allScreens().flatMap((widgets, screen) => widgets.map(widget => ({ ...widget, screen })));
+	}
+	if (isPractice(body.view)) {
+		keepPractice(body.view, body);
+		return setSaved("Saved");
 	}
 	const save = api(`/api/layouts/${encodeURIComponent(B.layout.view)}?device=${device}`, { method: "POST", body })
 		.then(() => setSaved("Saved"))
@@ -1644,6 +1650,8 @@ async function startEditing() {
 	B.editing = true;
 	E.undo = [];
 	E.selected = null;
+	E.group = E.tileGroup = "All";  // the whole list, not the search from last time
+	$("library_search").value = "";
 	setSaved("");
 	updateBar();
 	render();
@@ -1689,12 +1697,11 @@ async function switchDevice(device) {
 
 async function resetPage() {
 	const page = currentPage();
-	if (!page) return;
+	if (!page || isPractice(page.view)) return;
 	const what = B.surface === "info" ? "tiles" : "buttons";
-	const question = hasScreens(B.device)
-		? `Reset the ${page.label} page on ${B.device === "phone" ? `phones? It gets the ${what} of the tablet page again.` : "the touchscreen? It is filled from your other pages again."}`
-		: `Reset the ${page.label} page to its default ${what}?`;
-	if (!confirm(question)) return;
+	const result = B.device === "phone" ? `On phones, it gets the ${what} of the tablet page again.` : hasScreens(B.device) ? "On the touchscreen, it is filled from your other pages again."
+		: `It gets its default ${what} again.`;
+	if (!await ask(`Reset the ${page.label} page?`, `${result} “Undo” brings yours back.`, "Reset") || currentPage() !== page) return;
 	await flush();
 	try {
 		const layout = await api(`/api/layouts/${encodeURIComponent(page.view)}/reset?device=${B.device}`, { method: "POST" });
@@ -1747,12 +1754,13 @@ function openCopyMenu() {
 
 async function copyLayout(page, boxes) {
 	const names = boxes.map(box => box.dataset.label);
-	if (!confirm(`Replace the layout of ${names.join(", ")} with the ${page.label} layout${B.device === "phone" ? " on phones" : isTouchLayout(B.device) ? " on the touchscreen" : ""}?`)) return;
+	const where = B.device === "phone" ? " on phones" : isTouchLayout(B.device) ? " on the touchscreen" : "";
+	if (!await ask(`Copy the ${page.label} layout?`, `It replaces the layout of ${names.join(", ")}${where}.`, "Replace")) return;
 	await flush();  // copy what's on screen, including a save still waiting
 	try {
 		const result = await api(`/api/layouts/${encodeURIComponent(page.view)}/copy?device=${B.device}`, { method: "POST", body: { to: boxes.map(box => box.value) } });
 		closeCopyMenu();
-		toast(`Copied to ${result.copied.length === names.length ? names.join(", ") : result.copied.length + " pages"}`);
+		toast(`Copied to ${result.copied.length === names.length ? names.join(", ") : result.copied.length + " pages"}`, true);
 	} catch (error) {
 		toast(error.message);
 	}
@@ -1791,6 +1799,7 @@ export function initEditor() {
 			E.marked.clear();
 			closePopover();
 		},
+		deselect: () => select(null),
 		pageLoaded() {
 			E.undo = [];
 			E.selected = null;
@@ -1805,12 +1814,18 @@ export function initEditor() {
 	document.addEventListener("touredit", async event => {
 		wanted = event.detail;
 		if (wanted) {
-			E.tileGroup = "All";  // the steps point at tiles of several groups
-			$("library_search").value = "";
 			await setSurface("info");
 		}
 		if (wanted && !B.editing) await startEditing();
 		else if (!wanted && B.editing) await stopEditing();
+	});
+	// "Edit" on the touchscreen (app.js has shown the view): this page, as the touchscreen has it.
+	document.addEventListener("edittouchpage", async ({ detail }) => {
+		await setSurface(detail.surface);
+		if (B.layout.view !== detail.view) await showPage(detail.view);
+		if (!B.editing) await startEditing();
+		await switchDevice("touch");
+		showScreen(detail.screen);
 	});
 	$("edit_done").addEventListener("click", () => stopEditing());
 	$("edit_undo").addEventListener("click", undo);

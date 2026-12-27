@@ -2,6 +2,7 @@
 // can be there at once. ?show=both|buttons|info. ?preview=wide|tall: the whole page as on a Xeneon Edge, scaled to the window.
 import { api, token } from "./core.js";
 import { touchControls } from "./touch-screen.js";
+import { guideDue, openGuide } from "./touch-guide.js";
 import { applyDesign, applyTheme, currentDesign, currentTheme } from "./look.js";
 
 const params = new URLSearchParams(location.search), show = params.get("show"), preview = params.get("preview");
@@ -9,18 +10,33 @@ const parts = ["buttons", "info"].includes(show) ? [show] : ["buttons", "info"];
 const applyLook = () => { applyTheme(currentTheme()); applyDesign(currentDesign()); };  // for the background, which is drawn here
 applyLook();
 addEventListener("storage", event => { if (["sb_theme", "sb_design"].includes(event.key)) applyLook(); });
-parts.forEach((part, number) => {
+const main = document.getElementById("touch_parts");
+const frames = parts.map((part, number) => {
 	const frame = document.createElement("iframe");
 	const query = new URLSearchParams({ panel: part });
 	if (number === 0) query.set("status", "1");  // the AFK countdown and the game's light: once is enough
+	if (touchControls()) query.set("edit", "1");  // the app's window can open the page
 	if (token) query.set("token", token);
 	frame.src = `/?${query}`;
 	frame.title = part === "info" ? "Info" : "Buttons";
-	document.getElementById("touch_parts").appendChild(frame);
+	frame.addEventListener("load", corner);
+	main.appendChild(frame);
+	return { part, frame };
 });
 
+/** The part in the top right corner leaves room for the window's own buttons. */
+function corner() {
+	const at = innerWidth >= innerHeight ? frames.length - 1 : 0;
+	frames.forEach(({ frame }, number) => frame.contentDocument.documentElement.classList.toggle("corner", number === at));
+}
+addEventListener("resize", corner);
+
+const guide = () => { if (guideDue()) openGuide(main, frames, Boolean(touchControls())); };
+guide();
+addEventListener("storage", guide);  // "Show the guide again" in Settings
+
 if (preview) {
-	const main = document.getElementById("touch_parts"), [width, height] = preview === "tall" ? [720, 2560] : [2560, 720];
+	const [width, height] = preview === "tall" ? [720, 2560] : [2560, 720];
 	document.body.classList.add("preview", preview);
 	const fit = () => {
 		const scale = Math.min(innerWidth / width, innerHeight / height);

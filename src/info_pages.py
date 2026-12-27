@@ -68,7 +68,7 @@ INFO_PAGES = [
 		"air", "radiation", "location", "contract", "crimestat", "uec"]},
 	# Ship pages: Flight on top, Location centred under it with a small gauge on each side; every row full.
 	{"id": "scm", "label": "Ship SCM", "tiles": ["shields", "flight", "fuel", "health", "location", "heart"]},
-	{"id": "nav", "label": "Ship NAV", "tiles": ["fuel", "flight", "contract", "health", "location", "heart"]},
+	{"id": "nav", "label": "Ship NAV", "tiles": ["fuel", "flight", "quantum", "health", "location", "heart"]},
 	# Seat modes with their own page (operator mode), and ground vehicles (the game sends no speed, hull or fuel there). Start like the ship pages; edit freely.
 	{"id": "mining", "label": "Mining", "tiles": ["shields", "flight", "fuel", "health", "location", "heart"]},
 	{"id": "salvage", "label": "Salvage", "tiles": ["shields", "flight", "fuel", "health", "location", "heart"]},

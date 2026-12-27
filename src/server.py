@@ -41,6 +41,7 @@ from src.activity import midnight
 from src.page_layouts import DEVICE_ENDINGS, TOUCH_SIZES, device_view, phone_layout, phone_view, save_tablet, tablet_layout, touch_layout
 from src.demo import Trackers, demo_afk, demo_frame, demo_history as fill_demo_history, demo_log, demo_scan
 from src.scanner import PAGES as SCAN_PAGES, PARTS as SCAN_PARTS, Scanner, scan_info, teach, try_out
+from src.seat_modes import SeatMode
 import src.config_store as config_store
 import src.keybinds as keybinds
 import src.screenshots as screenshots
@@ -158,6 +159,7 @@ def bump_overlay_version():
 class TriggerRequest(BaseModel):
 	action_name: str
 	hold_ms: int = 0
+	leave: str | None = None  # a seat's mode (state id) that is on and should end; the action isn't sent then
 
 
 class LayoutRequest(BaseModel):
@@ -418,6 +420,7 @@ def active_hud_layout_name():
 drain_trackers = {}  # "food" / "water" -> DrainTracker, across frames
 contract_tracker = ContractTracker()  # the game sends contract details once per revision
 balance_tracker = BalanceTracker()  # the aUEC change of this play session; main() gives it its file
+seat_mode = SeatMode()  # the mode of the seat, and the one to go back to
 play_time = PlayTime(lambda: game_logs(config_store.load_config().get("game_p4k")))  # time played, from the game's log (read only)
 log_events = LogEvents(play_time.find, time.time())  # ship kills and ended contracts, from the same log
 damage_tracker = DamageTracker()  # real hits, from shield and hull drops
@@ -572,6 +575,8 @@ def frame_payload(frame, demo=None):
 		read_vtol(vehicle_name, info["flight"], states, at_the_stick(frame))
 	operator_mode = types_pb2.ActorOperatorMode.Name(frame.actor.state.operator_mode) \
 		if frame.HasField("actor") and frame.actor.state.HasField("operator_mode") else None
+	if not demo:
+		seat_mode.saw(operator_mode)
 	return {
 		"sequence": frame.header.sequence,
 		"game": game_state,
@@ -1079,6 +1084,23 @@ async def get_setup_status(request: Request):
 	return setup_status()
 
 
+@app.get("/api/setup/connection")
+async def get_setup_connection(request: Request):
+	"""Asks the game now: "ok", "wrong" (passphrase), "off" (no answer) or "none" (no passphrase yet).
+	`debug`: whether the game sends its performance values; None while no frame says so."""
+	require_api_token(request)
+	if mock_mode:
+		return {"state": "ok"}
+	if not passphrase:
+		return {"state": "none"}
+	try:
+		await asyncio.to_thread(list_triggerable_actions, passphrase)
+	except grpc.RpcError as error:
+		return {"state": "wrong" if error.code() == grpc.StatusCode.UNAUTHENTICATED else "off"}
+	live = latest["game"].startswith("GAME_STATE_") and not latest["demo"]
+	return {"state": "ok", "debug": latest["info"]["performance"] is not None if live else None}
+
+
 @app.post("/api/setup/game")
 async def post_setup_game(request: Request, choice: SetupGameRequest):
 	require_api_token(request)
@@ -1134,7 +1156,7 @@ async def post_reconnect(request: Request):
 	passphrase = new_passphrase
 	stop_demo()
 	latest["game"] = "connecting"
-	set_frames(telemetry_frames(passphrase))
+	set_frames(telemetry_frames(passphrase, refused.set))
 	return {"ok": True}
 
 
@@ -1489,6 +1511,25 @@ async def get_actions(request: Request):
 		raise HTTPException(status_code=503, detail=grpc_error(error))
 
 
+leaving = asyncio.Lock()  # a second tap waits for the first
+
+
+async def leave_mode(mode_id, send):
+	async with leaving:
+		if latest.get("states", {}).get(mode_id) != "on":  # left meanwhile
+			return {"status": "TRIGGER_GAME_ACTION_STATUS_OK", "message": ""}
+		before = seat_mode.now
+
+		async def status_of(action):
+			return (await send(action))["status"]
+
+		done = await seat_mode.leave(status_of)
+		print(f"left {before}: {done}, now {seat_mode.now}", flush=True)
+	if not done:
+		raise HTTPException(status_code=409, detail="The game stayed in this mode: use its own key to leave it")
+	return {"status": "TRIGGER_GAME_ACTION_STATUS_OK", "message": ""}
+
+
 @app.post("/api/actions/trigger")
 async def post_trigger(request: Request, trigger: TriggerRequest):
 	require_api_token(request)
@@ -1499,15 +1540,16 @@ async def post_trigger(request: Request, trigger: TriggerRequest):
 		}
 	if not passphrase:
 		raise HTTPException(status_code=503, detail="No telemetry passphrase set: enter it in Settings → Game connection")
-	try:
+	async def send(action_name, hold_ms=0):
 		started = time.perf_counter()
-		result = await asyncio.to_thread(
-			trigger_game_action,
-			passphrase,
-			trigger.action_name,
-			trigger.hold_ms,
-		)
-		print(f"trigger {trigger.action_name} hold={trigger.hold_ms}ms -> {result['status']} in {(time.perf_counter() - started) * 1000:.0f} ms", flush=True)
+		result = await asyncio.to_thread(trigger_game_action, passphrase, action_name, hold_ms)
+		print(f"trigger {action_name} hold={hold_ms}ms -> {result['status']} in {(time.perf_counter() - started) * 1000:.0f} ms", flush=True)
+		return result
+
+	try:
+		if trigger.leave:
+			return await leave_mode(trigger.leave, send)
+		result = await send(trigger.action_name, trigger.hold_ms)
 		if result["status"] != "TRIGGER_GAME_ACTION_STATUS_OK":
 			raise HTTPException(status_code=409, detail=TRIGGER_MESSAGES.get(result["status"]) or result["message"] or "The game couldn't do that")
 		return result
@@ -1545,10 +1587,23 @@ async def broadcast(payload):
 frames_generation = 0
 
 
+refused = threading.Event()  # the game said the passphrase is wrong (client.telemetry_frames)
+
+
+async def say_refused():
+	"""Until a new passphrase is entered."""
+	refused.clear()
+	before_demo["game"] = "wrong passphrase"  # what the end of a demo goes back to
+	if not latest["demo"]:
+		latest["game"] = "wrong passphrase"
+		await broadcast(latest)
+
+
 def set_frames(new_frames):
 	"""Switch the stream to another frame source (a new passphrase, tests)."""
 	global frames, frames_generation
 	frames = new_frames
+	refused.clear()
 	frames_generation += 1
 
 
@@ -1574,6 +1629,8 @@ async def stream_frames():
 			continue
 
 		if frame is None or generation != frames_generation:
+			if refused.is_set() and generation == frames_generation:
+				await say_refused()
 			await asyncio.sleep(0.05)
 			continue
 
@@ -1631,7 +1688,7 @@ def run(mock=False, port=8000):
 			set_frames(())
 		else:
 			latest["game"] = "connecting"
-			set_frames(telemetry_frames(passphrase))
+			set_frames(telemetry_frames(passphrase, refused.set))
 
 	host = "0.0.0.0" if lan_enabled else "127.0.0.1"
 	if lan_enabled:

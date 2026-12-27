@@ -576,7 +576,7 @@ function lightTile(widget, ship, id, short, label) {
 }
 
 function debugOff(label) {
-	return `<span class="t-label">${label}</span><span class="t-sub no-ship">Turn on the game's telemetry debug info to see this</span>`;
+	return `<span class="t-label">${label}</span><span class="t-sub no-ship">Set “Game Telemetry Debug Info” to Yes in the game's options</span>`;
 }
 
 function rate(bps) {

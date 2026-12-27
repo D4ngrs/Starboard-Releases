@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld("starboard", {
 		onState: callback => ipcRenderer.on("starboard:touch", (event, state) => callback(state)),
 		apply: () => ipcRenderer.invoke("starboard:touchApply"),
 		preview: shape => ipcRenderer.invoke("starboard:touchPreview", shape),
+		showApp: () => ipcRenderer.invoke("starboard:touchShowApp"),
 	},
 	importFrom: folder => ipcRenderer.invoke("starboard:importFrom", folder),
 });

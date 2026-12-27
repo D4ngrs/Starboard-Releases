@@ -86,9 +86,9 @@ def test_operator_mode_weapons_assists_and_quantum():
 	assert states["quantum_drive"] == "on"
 
 
-def test_set_only_modes_toggle_back_to_flight():
+def test_a_press_leaves_a_mode_that_only_switches_on():
 	scan = next(source for source in STATE_SOURCES if source["id"] == "scan_mode")
-	assert scan["actions"] == ["v_set_scan_mode"] and scan["off_action"] == "v_set_flight_mode"
+	assert scan["actions"] == ["v_set_scan_mode"] and scan["leave"] is True
 
 
 def test_action_icon():

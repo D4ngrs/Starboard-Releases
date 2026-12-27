@@ -162,3 +162,13 @@ def test_one_layout_for_all_tiles():
 def test_touch_window():
 	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "touch-window.test.mjs")], capture_output=True, text=True)
 	assert result.returncode == 0, result.stderr
+
+
+def test_practice_pages():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "practice.test.mjs")], capture_output=True, text=True, encoding="utf-8")
+	assert result.returncode == 0, result.stderr
+
+
+def test_help():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "help.test.mjs")], capture_output=True, text=True, encoding="utf-8")
+	assert result.returncode == 0, result.stderr

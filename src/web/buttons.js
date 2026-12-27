@@ -12,6 +12,7 @@ import { withSampleContract, withSamplePerformance, withSampleScan, withSampleSh
 import { applyParts } from "./tile-text.js";
 import { comboParts, isCombo, settle, tilesOf } from "./combo.js";
 import { bindPress, watchSwipe } from "./touch.js";
+import { isPractice, practiceLayout, practicePages, practiceStates, practiceView, pressPractice, realView, resetPractice } from "./practice.js";
 
 export const DEFAULT_COLS = 36;
 const params = new URLSearchParams(location.search);
@@ -44,6 +45,7 @@ export const B = {
 	surface: null,  // "buttons" or "info", set by setSurface()
 	device: ownDevice(),
 	editing: false,
+	practice: false,  // the tour's copy of the user's pages (practice.js): setPractice()
 	pages: [],
 	playerPage: null,
 	followGame: true,
@@ -116,9 +118,9 @@ export function stateSuppliesIcons(widget) {
 }
 
 function actionToSend(widget) {
-	const source = widgetSource(widget);
-	if (source && source.off_action && source.active.includes(B.states[source.id])) return source.off_action;
-	return widget.action_name;
+	if (!widget.action_name) return null;
+	const source = widgetSource(widget), on = Boolean(source) && source.active.includes(B.states[source.id]);
+	return { action_name: widget.action_name, hold_ms: widget.hold_ms || 0, ...on && source.leave && source.actions.includes(widget.action_name) ? { leave: source.id } : {} };
 }
 
 function applyWidgetState(element, widget) {
@@ -137,7 +139,7 @@ function applyWidgetState(element, widget) {
 
 let renderedIcons = "";
 function updateButtonStates(states) {
-	B.states = states || {};
+	B.states = B.practice ? practiceStates(states) : states || {};
 	if (B.editing) return;  // never rebuild the panel under a drag
 	const wanted = B.layout.widgets.map(widget => widgetIconName(widget) || "").join("|");
 	if (wanted !== renderedIcons) {
@@ -164,6 +166,7 @@ export function neededCols() {
 	return Math.max(4, ...B.layout.widgets.map(widget => widget.col + widget.colspan - 1));
 }
 
+/** `label`: what stands there without the picture, "" when the name is under it anyway. */
 function iconImage(name, label) {
 	if (name.startsWith(GAME)) {
 		// A game icon: a single-colour shape that takes the button's state colour (app.css, .game-icon).
@@ -219,10 +222,14 @@ function flash(button) {
 }
 
 async function trigger(widget) {
-	const actionName = actionToSend(widget);
-	if (!actionName) return;
+	if (B.practice || isPractice(B.layout.view)) {  // never in the game
+		pressPractice(widgetSource(widget), B.states);
+		return updateButtonStates(telemetry && telemetry.states);
+	}
+	const body = actionToSend(widget);
+	if (!body) return;
 	try {
-		await api("/api/actions/trigger", { method: "POST", body: { action_name: actionName, hold_ms: widget.hold_ms || 0 } });
+		await api("/api/actions/trigger", { method: "POST", body });
 	} catch (error) {
 		toast(error.message);
 	}
@@ -355,7 +362,7 @@ export function render() {
 			if (B.editing) B.editHooks.decorate(element, widget);
 		} else if (B.editing) {
 			if (iconName) {
-				element.appendChild(iconImage(iconName, widget.label));
+				element.appendChild(iconImage(iconName, widget.show_label ? "" : widget.label));
 				if (widget.show_label) element.appendChild(el("span", "widget-label", widget.label));
 			}
 			else element.appendChild(el("span", "widget-label", widget.label));
@@ -367,7 +374,7 @@ export function render() {
 			button.type = "button";
 			if (iconName) {
 				button.setAttribute("aria-label", widget.label);
-				button.appendChild(iconImage(iconName, widget.label));
+				button.appendChild(iconImage(iconName, widget.show_label ? "" : widget.label));
 				if (widget.show_label) button.appendChild(el("span", "widget-label", widget.label));  // popover: Icon and text
 			} else {
 				button.textContent = widget.label;
@@ -413,6 +420,7 @@ function renderSwipeBar() {
 	bar.classList.toggle("single", B.screens.length < 2);
 	const dots = document.getElementById("swipe_dots");
 	dots.textContent = "";
+	document.getElementById("swipe_text").textContent = panel ? `Page ${B.screen + 1} of ${B.screens.length}` : "";
 	B.screens.forEach((_, number) => {
 		const dot = el("button");
 		dot.type = "button";
@@ -540,10 +548,11 @@ function renderPageBar() {
 	title.textContent = "";
 	for (const page of B.pages) title.appendChild(el("span", page.view === B.layout.view ? "current" : "", page.label));
 	const follow = document.getElementById("page_follow");
-	follow.setAttribute("aria-pressed", String(B.followGame));
+	follow.setAttribute("aria-pressed", String(B.practice ? surfaceState[B.surface].followGame : B.followGame));  // looks as always
 }
 
 function pickPage(page) {
+	if (B.practice) return showPage(page.view);
 	if (page.id !== B.playerPage) setFollow(false);  // picking a page by hand stops following, until switched back on
 	showPage(page.view);
 }
@@ -572,6 +581,7 @@ function tellEdited(again = false) {
 /** A part of the touchscreen window: show what is being edited, and its own page again afterwards. */
 async function showEdited(edited) {
 	const mine = edited && edited.surface === panel;
+	document.documentElement.classList.toggle("edited", Boolean(mine));
 	if (mine) {
 		if (before === null) before = B.layout.view;
 		lastScreen.set(edited.view, edited.screen);
@@ -586,14 +596,22 @@ async function showEdited(edited) {
 	}
 }
 
+/** The touchscreen's Edit button: the app's window opens this page in edit mode. */
+function askToEdit() {
+	editing.postMessage({ edit: { surface: B.surface, view: B.layout.view, screen: B.screen } });
+}
+
 function initEdited() {
 	if (!panel) {
-		editing.onmessage = ({ data }) => { if (data === "what") tellEdited(true); };
+		editing.onmessage = ({ data }) => {
+			if (data === "what") tellEdited(true);
+			else if (data && data.edit) document.dispatchEvent(new CustomEvent("edittouch", { detail: data.edit }));  // app.js
+		};
 		addEventListener("pagehide", () => { if (told !== "null") editing.postMessage(null); });
 		return;
 	}
 	let chain = Promise.resolve();  // one after the other: a page still loading must not win over a newer one
-	editing.onmessage = ({ data }) => { if (data !== "what") chain = chain.then(() => showEdited(data)).catch(error => toast(error.message)); };
+	editing.onmessage = ({ data }) => { if (data !== "what" && !(data && data.edit)) chain = chain.then(() => showEdited(data)).catch(error => toast(error.message)); };
 	editing.postMessage("what");
 }
 
@@ -611,14 +629,14 @@ export async function showPage(view, remember = before === null) {
 	const request = ++pageRequest;
 	let loaded;
 	try {
-		loaded = await api(`/api/layouts/${encodeURIComponent(view)}?device=${B.device}`);
+		loaded = isPractice(view) && practiceLayout(view) || await api(`/api/layouts/${encodeURIComponent(realView(view))}?device=${B.device}`);
 	} catch (error) {
 		toast(error.message);
 		return;
 	}
 	if (request !== pageRequest || surface !== B.surface) return;  // a newer switch, or a view switch, won
 	adoptLayout(loaded, view, lastScreen.get(view) || 0);
-	if (surface && remember) {
+	if (surface && remember && !isPractice(view)) {
 		surfaceState[surface].view = view;
 		localStorage.setItem(SURFACES[surface].savedKey, view);
 	}
@@ -657,6 +675,20 @@ export function setSurface(name) {
 	return surfaceChain;
 }
 
+/** A copy of the user's pages to practise on, or the pages themselves again. Buttons and Info open anew after it. */
+export function setPractice(on) {
+	surfaceChain = surfaceChain.then(async () => {
+		if (B.practice === on) return;
+		if (B.editHooks) await (B.editing ? B.editHooks.stop({ follow: false }) : B.editHooks.flush());
+		B.practice = on;
+		B.surface = null;
+		resetPractice();
+		updateButtonStates(telemetry && telemetry.states);
+		document.documentElement.classList.toggle("practicing", on);
+	}).catch(error => toast(error.message));
+	return surfaceChain;
+}
+
 async function switchSurface(name) {
 	if (name === B.surface) return;
 	if (B.editHooks) await (B.editing ? B.editHooks.stop({ follow: false }) : B.editHooks.flush());
@@ -665,9 +697,9 @@ async function switchSurface(name) {
 	if (!state.pages) await loadPages(name);
 	// Everything about the view changes at once, after the waits: no page load or follow sees a half-switched view.
 	B.surface = name;
-	B.pages = state.pages || [];
+	B.pages = B.practice ? practicePages(state.pages || []) : state.pages || [];
 	B.playerPage = state.playerPage;
-	B.followGame = state.followGame;
+	B.followGame = !B.practice && state.followGame;
 	const section = document.getElementById("view_buttons");
 	section.dataset.surface = name;
 	document.getElementById("page_follow").title = SURFACES[name].followTitle;
@@ -675,7 +707,7 @@ async function switchSurface(name) {
 	edit.title = SURFACES[name].editTitle;
 	edit.setAttribute("aria-label", SURFACES[name].editTitle);
 	for (const id of ["page_tabs", "page_select"]) document.getElementById(id).setAttribute("aria-label", name === "info" ? "Info page" : "Button page");
-	await showPage(startView(name));
+	await showPage(B.practice ? practiceView(startView(name)) : startView(name));
 }
 
 async function loadStateSources() {
@@ -739,4 +771,4 @@ export function initButtons() {
 	loadStateSources();
 }
 
-export { followPlayer, initEdited, renderPageBar, tellEdited };
+export { askToEdit, followPlayer, initEdited, renderPageBar, tellEdited };

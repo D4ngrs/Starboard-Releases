@@ -1,5 +1,20 @@
 # What's new in Starboard
 
+## 0.7.0 (2026-12-27)
+- New setup: one question per screen, with a drawing of the three switches in the game's options
+- New tour: try everything yourself on a copy of your pages, nothing is saved or sent to the game
+- New Help page: checks the connection to your game, and has answers to common problems
+- Overlay, Map and History: a short explanation the first time you open them
+- Starboard says when the passphrase is wrong
+- “Look around first” shows Starboard with made-up values before you connect it
+- Touchscreen window: a short guide on the screen itself, again at any time from Settings
+- Touchscreen window: an Edit button opens the page on your PC, ready to change
+- Touchscreen window: Buttons and Info show their names and the page number, such as “Page 1 of 2”
+- The default Ship NAV page now has the Quantum drive tile instead of Contract
+- Questions such as “Reset this page?” now have Starboard's own look
+- Fixed: the downloaded setup file is always deleted after an update
+- Fixed: scan mode and other seat modes can be switched off with their button again
+
 ## 0.6.0 (2026-12-26)
 - Touchscreen window for the Corsair Xeneon Edge and other second screens: buttons, info or both side by side
 - No such screen? Settings, Touchscreen window has a preview

@@ -6,6 +6,7 @@ import { api, el, settings, toast, withToken } from "./core.js";
 import { keyOf, withKey } from "./keys.js";
 import { optionsPopover, placeBeside } from "./overlay-options.js";
 import { GROUPS, OVERLAY_TILES, tileLabel } from "./overlay-tiles.js";
+import { ask } from "./popup.js";
 import { NO_PICTURE, takeGamePicture } from "./picture-frame.js";
 import { NEW_TILES, newFirst } from "./tour-logic.js";
 import { choice, field, fill, formatValue, save, section, slider, toggle } from "./settings.js";
@@ -300,7 +301,7 @@ function renderTiles() {
 		button.addEventListener("click", () => send({ type: "overlay:add", tile }));
 		box.appendChild(button);
 	}
-	if (!shown.length) box.appendChild(el("span", "hint", "No tile matches."));
+	if (!shown.length && T.tiles.length) box.appendChild(el("span", "hint", "No tile matches."));
 }
 
 function toggleCopyMenu() {
@@ -327,7 +328,7 @@ function toggleCopyMenu() {
 		if (!to.length || !T.shownPage) return;
 		try {
 			const result = await api(`/api/layouts/overlay:${T.shownPage}/copy`, { method: "POST", body: { to } });
-			toast(`Copied to ${result.copied.length} page${result.copied.length === 1 ? "" : "s"}`);
+			toast(`Copied to ${result.copied.length} page${result.copied.length === 1 ? "" : "s"}`, true);
 		} catch (error) {
 			toast(error.message);
 		}
@@ -337,9 +338,10 @@ function toggleCopyMenu() {
 }
 
 async function resetPage() {
-	if (!T.shownPage || !confirm(`Put the ${label(T.shownPage)} page back to its default panels?`)) return;
+	const page = T.shownPage;  // the game can switch the page while the question is open
+	if (!page || !await ask(`Reset the ${label(page)} page?`, "The overlay gets its default panels again on this page.", "Reset")) return;
 	try {
-		await api(`/api/layouts/overlay:${T.shownPage}/reset`, { method: "POST" });
+		await api(`/api/layouts/overlay:${page}/reset`, { method: "POST" });
 	} catch (error) {
 		toast(error.message);
 	}
@@ -424,6 +426,8 @@ export function initOverlayTab(onTelemetry) {
 	setInterval(poll, 1000);
 	document.addEventListener("viewchange", event => { T.visible = event.detail === "overlay"; });
 	return async () => {
+		T.group = "All";  // the whole list, not the search from last time
+		T.search = document.getElementById("ovt_search").value = "";
 		T.visible = true;
 		try {
 			const data = await api("/api/overlay-pages");

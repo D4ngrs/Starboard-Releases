@@ -92,6 +92,22 @@ const json = (value, status = 200) => () => new Response(JSON.stringify(value), 
 	await u.check();
 	assert.equal(u.state.status, "error");
 }
+{	// The setup file goes once the installer lets go of it, and never one that is about to be installed.
+	const { u } = make(json(one()));
+	let left = 3;
+	u.clean = () => --left === 0;
+	const alive = setInterval(() => {}, 1000);  // the updater's own waiting doesn't keep a program open
+	assert.equal(await u.cleanInstalled({ wait: 1 }), true);
+	assert.equal(left, 0);
+	u.clean = () => false;
+	assert.equal(await u.cleanInstalled({ tries: 2, wait: 1 }), false);
+	delete u.clean;
+	await u.check();
+	const file = await u.download();
+	assert.equal(await u.cleanInstalled({ wait: 1 }), false);
+	assert.ok(fs.existsSync(file));
+	clearInterval(alive);
+}
 {	// A check that fails later doesn't hide an update already found.
 	let fail = false;
 	const { u } = make(() => { if (fail) throw new Error("offline"); return json(one())(); });

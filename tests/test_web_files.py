@@ -1,3 +1,4 @@
+import re
 import sys
 from pathlib import Path
 
@@ -150,3 +151,9 @@ def test_app_controls_only_in_the_app_window():
 	js = (web / "setup.js").read_text(encoding="utf-8")
 	assert js.count("window.starboard") == 1 and "window.starboard || null" in js
 	assert "initSetup" in (web / "settings.js").read_text(encoding="utf-8")
+
+
+def test_no_plain_browser_popups():
+	"""Questions come in Starboard's own look (popup.js)."""
+	for path in (ROOT / "src" / "web").glob("*.js"):
+		assert not re.search(r"(?<![\w.])(?:window\.)?(?:confirm|alert|prompt)\(", re.sub(r"//.*", "", path.read_text(encoding="utf-8"))), path.name

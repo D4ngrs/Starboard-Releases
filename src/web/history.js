@@ -2,6 +2,7 @@
 // Read from GET /api/history/page and /api/history/session/<id>; the counting and drawing is in history-logic.js.
 import { api, el, isPhone, onTelemetry, toast, withToken } from "./core.js";
 import { money } from "./activity.js";
+import { ask } from "./popup.js";
 import { GROUPS, KINDS, MEASURES, PERIODS, balanceLine, barChart, clock, countsOf, csvOf, dayName, dayStart, duration, eventsOf, lineChart, ofGroup, periodStart, playTime, pointAt, reading, runsOf, shipsOf } from "./history-logic.js";
 
 const ROWS = 200;  // drawn at once; more on request
@@ -255,7 +256,8 @@ function eventList(events, point) {
 }
 
 async function remove(session) {
-	if (!confirm(`Delete the session of ${dayName(session.began, now())}, ${clock(session.began)}, with everything saved from it? This can't be undone.`)) return;
+	const sure = await ask("Delete this session?", `${dayName(session.began, now())}, ${clock(session.began)}, with everything saved from it. This can't be undone.`, "Delete", { danger: true });
+	if (!sure) return;
 	try {
 		await api(`/api/history/session/${session.id}`, { method: "DELETE" });
 		ui.open = false;

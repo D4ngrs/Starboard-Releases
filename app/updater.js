@@ -117,11 +117,26 @@ class Updater extends EventEmitter {
 		}
 	}
 
+	// -> false while a file is still in use
 	clean() {
 		try {
 			fs.rmSync(this.dir, { recursive: true, force: true });
 			fs.mkdirSync(this.dir, { recursive: true });
-		} catch (error) { /* a file still in use: next time */ }
+			return true;
+		} catch (error) {
+			return false;
+		}
+	}
+
+	// At the start: the setup file this version came from goes. The installer may still be running then, which keeps it in
+	// use, so it tries again. Never while an update is being downloaded or installed.
+	async cleanInstalled({ tries = 20, wait = 30000 } = {}) {
+		for (let i = 0; i < tries; i++) {
+			if (this.busy && this.state.status !== "checking" || this.state.status === "ready") return false;
+			if (this.clean()) return true;
+			await new Promise(resolve => setTimeout(resolve, wait).unref());
+		}
+		return false;
 	}
 }
 

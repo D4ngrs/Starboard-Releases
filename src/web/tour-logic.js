@@ -1,9 +1,9 @@
 // The tour's steps and geometry, pure (tests/js/look.test.mjs); shown by tour.js.
 
 /** The last version with big changes. Raise it with the next one and rewrite newsSteps(): after the update the short tour opens once. */
-export const NEWS = "0.6";
+export const NEWS = "0.7";
 /** Its new tiles: first in their lists, marked "New". */
-export const NEW_TILES = { info: ["flight_display"], overlay: ["flight_display"] };
+export const NEW_TILES = { info: [], overlay: [] };
 /** The tiles' ids with the new ones first. */
 export const newFirst = (ids, list) => [...NEW_TILES[list].filter(id => ids.includes(id)), ...ids.filter(id => !NEW_TILES[list].includes(id))];
 
@@ -14,14 +14,14 @@ export function tourDue(seen, setup) {
 }
 
 const CUSTOM = { view: "info", edit: true, art: "combine", targets: ["#library .tile.custom"], desktop: true, title: "Custom tiles",
-	text: "Put several tiles into one, such as food and water. In edit mode, hold a tile over another and drop it on “Combine”, or add an empty “Custom tile” and drop tiles into it. Inside, you can still move and resize each one." };
+	text: "You can combine several tiles into one, for example food and water. In edit mode, drag a tile onto another one and drop it on “Combine”. You can also add an empty “Custom tile” and drag tiles into it." };
 const MAP = { view: "map", targets: ["#view_map"], title: "Map",
-	text: "The star systems and where you are: the last place the game named, and your jump while you are in quantum travel. Pick a planet to see its landing zone, stations and moons." };
+	text: "The map shows the star systems and the last place you visited. Choose a planet to see its landing zone, stations and moons." };
 const HISTORY = { view: "history", targets: ["#view_history"], title: "History",
-	text: "Your play sessions, saved on this PC: a graph of each, with its contracts, ship kills, quantum jumps and balance changes. The ones you see now are made up." };
+	text: "Starboard remembers your play sessions, including contracts, kills, quantum jumps and money. All of this stays on your PC. The sessions you see right now are only examples." };
 
 const KEYS = { view: "settings", targets: ["#settings_keys"], title: "Choose your keys",
-	text: "Set the keys that hide and edit the overlay. If you changed the game's camera key, enter it here too, so the overlay still hides in third person. A new key works right away." };
+	text: "Here you can choose which keys hide and edit the overlay. The overlay also hides when you switch to third person. If you changed the camera key in your game, enter it here too." };
 
 const forDevice = (steps, phone) => steps.filter(step => !phone || !step.desktop);
 
@@ -29,51 +29,100 @@ const forDevice = (steps, phone) => steps.filter(step => !phone || !step.desktop
 export function newsSteps(phone) {
 	return forDevice([
 		{ view: "home", targets: phone ? ["#sidebar"] : ["#nav_open", ".view-steps"], title: `New in Starboard ${NEWS}`,
-			text: "A window for a second touchscreen, a Flight display and custom tiles that are easier to build. Here are the big changes in a minute." },
+			text: "This update makes Starboard easier to use. Here's a quick look at the most important changes." },
+		{ view: "help", targets: ["#help_connection"], title: "The Help page",
+			text: `If something doesn't work, look here first. Starboard checks the connection to your game and has answers to common problems. You'll find this page ${phone ? "in Settings" : "in the menu"}.` },
 		{ view: "settings", targets: ["#settings_touch"], desktop: true, title: "Touchscreen window",
-			text: "Buttons, info or both side by side on a second screen such as the Corsair Xeneon Edge. Taps there don't take you out of the game. No such screen? Preview shows it in a window." },
-		{ view: "info", edit: true, live: NEW_TILES.info, targets: ["#library .tile.new"], desktop: true, title: "Flight display",
-			text: "Speed, altitude and heading on scales around the horizon, with a “Too low” warning. In the list it is marked “New”." },
-		{ view: "overlay", targets: ["#ovt_tiles .tile.new"], title: "In the overlay too",
-			text: "The Flight display also lies over the game, marked “New” in the list. Game performance can now show a graph with the highest, lowest and 1% low FPS." },
-		CUSTOM,
-		{ view: "settings", targets: ["#settings_tour"], title: "That's it",
-			text: "The full tour of Starboard starts here, at any time. This short one and the full list of changes are under “What's new”. Fly safe!" },
+			text: "If you use a second touchscreen, it now explains itself with a short guide. It also has an “Edit” button that opens the page on your PC, so you can change it with the mouse." },
+		{ view: "help", targets: ["#help_tour"], title: "The new tour",
+			text: "You can now try everything yourself on a copy of your pages. Nothing is saved or sent to your game. You can start the tour here at any time. Fly safe!" },
 	], phone);
 }
 
-/** The steps in order. `keys`: the texts of the keys that hide and edit the overlay, "" without one. `targets`: the controls lit up together; `tryIt`: they can be used during the step. */
+/** The first part: things to do yourself, on a copy of the user's pages (practice.js). `done`: the task the step waits for, `yes`: what then stands in place of the text,
+ *  `result`: what is lit then; `edit`: starts in edit mode; `last`: only the last visible target is lit; `side`: the card goes to the right edge; `choice`: the end, or on with tourSteps(). */
+export function practiceSteps(phone, { toggle = "" } = {}) {
+	const click = phone ? "Tap" : "Click", tile = ["#canvas", "#canvas_wrap .popover"];
+	const steps = [
+		{ view: "buttons", targets: [], title: "Welcome to Starboard",
+			text: `Let's go through the basics together. You'll use a copy of your pages, so you can ${click.toLowerCase()} and change anything. Nothing is saved, and nothing is sent to your game.` },
+		{ view: "buttons", done: "press", targets: ["#canvas .widget"], title: "Buttons",
+			text: `These buttons control your game, so you don't have to remember all the keys. ${click} any button to try it.`,
+			yes: "That's all it takes. Buttons for things like lights or landing gear light up while they're switched on." },
+		{ view: "buttons", done: "page", result: ["#canvas .widget"], targets: phone ? ["#page_select"] : ["#page_tabs"], title: "Pages",
+			text: `You need different buttons on foot than in a ship, so there are several pages. ${phone ? "Choose" : "Click"} another one.`,
+			yes: "While you play, Starboard can switch pages for you. For example, it opens the ship page when you sit down in the pilot seat. You can turn this on and off with “Follow game”." },
+		{ view: "buttons", done: "info", result: ["#canvas .widget"], last: true, menu: true, targets: ["#nav_open", "#sidebar [data-view=info]"], title: "Info pages",
+			text: phone ? "Starboard can also show live values from your game. Tap “Info” at the bottom." : "Starboard can also show live values from your game. Open the menu and click “Info”.",
+			yes: "Here you can see things like your health, your fuel or where you are. The values you see right now are only examples." },
+		{ view: "info", done: "edit", result: ["#canvas"], desktop: true, targets: ["#edit_start"], title: "Edit mode",
+			text: "You can change every page to your liking. Click the pencil to start.",
+			yes: "You're now in edit mode. You can move, resize and delete the tiles on this page. Below it is a list of all the tiles you can add." },
+		{ view: "info", edit: true, done: "add", result: ["#canvas .widget.selected", "#canvas_wrap .popover"], desktop: true, side: true, targets: ["#library_tiles"], title: "Add a tile",
+			text: "Click any tile in this list to add it to your page.",
+			yes: "The tile is now on your page. Its settings open next to it, so you can choose what it shows." },
+		{ view: "info", edit: true, done: "move", desktop: true, targets: tile, title: "Move a tile",
+			text: "Drag any tile to a different place on the page.",
+			yes: "If there's another tile in the way, it moves aside." },
+		{ view: "info", edit: true, done: "size", desktop: true, targets: tile, title: "Resize a tile",
+			text: "Every tile has a small blue corner at the bottom right. Drag it to change the size. A tile can only grow if there's free space next to it.",
+			yes: "The text grows with the tile. Some tiles also show more details when they're bigger." },
+		{ view: "info", edit: true, done: "remove", desktop: true, targets: tile, title: "Delete a tile",
+			text: "Click a tile to open its settings, then click the bin.",
+			yes: "The tile is gone. If you delete something by accident, click “Undo” at the top." },
+		{ view: "info", edit: true, done: "finish", result: ["#canvas .widget"], desktop: true, targets: ["#edit_done"], title: "Leave edit mode",
+			text: "When you're happy with your page, click “Done”.",
+			yes: "You don't have to save anything, Starboard does that for you. You can edit your button pages in the same way." },
+		...toggle ? [{ view: "overlay", done: "keys", desktop: true, targets: ["#ovt_stage"], title: "The overlay",
+			text: `The overlay shows tiles on top of your game. This is a preview of it. You can hide the overlay with ${toggle}. Try it now, then press ${toggle} again to bring it back.`,
+			yes: `${toggle} also works while you're playing.` }] : [],
+		{ view: "home", targets: [], choice: true, title: "Those are the basics",
+			text: `Do you want to see what else Starboard can do? You can also do this later: open “Help” ${phone ? "in Settings" : "in the menu"} and ${click.toLowerCase()} “Show the tour”.` },
+	];
+	return forDevice(steps, phone).map(step => ({ ...step, practice: true }));
+}
+
+/** The rest, only to look at. `keys`: the texts of the keys that hide and edit the overlay, "" without one. `targets`: the controls lit up together; `tryIt`: they can be used during the step. */
 export function tourSteps(phone, keys = { toggle: "F9", edit: "F10" }) {
 	const inGame = [keys.toggle && `${keys.toggle} hides the overlay`, keys.edit && `${keys.edit} edits it`].filter(Boolean).join(" and ");
 	const steps = [
-		{ view: "home", targets: phone ? ["#sidebar"] : ["#nav_open", ".view-steps"], title: "Getting around",
-			text: phone ? "The bar at the bottom switches between Home, Buttons, Info, Overlay, Map, History and Settings." : "The menu opens any view: Buttons, Info, Overlay, Map, History and Settings. The arrows step through them one by one." },
-		{ view: "home", targets: ["#demo_button", ".lights"], title: "Connected or not",
-			text: "The two lights show whether the game and the overlay are connected. Without the game, Demo plays a made-up flight in every view. It is playing now." },
-		{ view: "buttons", targets: ["#canvas_wrap"], title: "Buttons",
-			text: "One tap does the action in the game and the button shows its state. Risky ones like Eject need several taps." },
-		{ view: "buttons", targets: phone ? ["#page_select", "#page_follow"] : ["#page_tabs", "#page_follow"], title: "Pages that follow you",
-			text: "Each seat has its own page. With Follow game on, the page changes when you sit down or stand up. The green dot marks where you are." },
-		{ view: "buttons", targets: ["#edit_start"], desktop: true, title: "Make it yours",
-			text: "The pencil opens edit mode: add buttons and tiles, move them, resize them or remove them. It works the same way in Info." },
-		{ view: "info", targets: ["#canvas_wrap"], title: "Info",
-			text: "Live values of you and your ship: health, shields, fuel, speed, a flight graph, your last activity and more. These pages follow you too." },
+		{ view: "home", targets: ["#demo_button", ".lights"], title: "Connection and demo",
+			text: "These two lights show whether Starboard is connected to your game and whether the overlay is running. If you want to look around without the game, click “Demo”. It fills Starboard with example values." },
 		CUSTOM,
 		{ view: "overlay", targets: ["#ovt_stage"], title: "The in-game overlay",
-			text: "These panels lie over the game itself. Add tiles below the picture and drag them into place; click a panel for its own settings." + (inGame ? ` In the game, ${inGame}.` : "") },
+			text: "Here you choose what the overlay shows. Add tiles from the list below, drag them where you want them, and click one to change its settings." + (inGame ? ` In the game, ${inGame}.` : "") },
 		MAP,
 		HISTORY,
-		{ view: "settings", targets: ["#settings_game"], title: "Settings: game connection",
-			text: "Starboard reads the game through its telemetry. If the light stays amber in the game, check the passphrase here." },
+		{ view: "settings", targets: ["#settings_game"], title: "Game connection",
+			text: "If your game is running but Starboard doesn't connect, check your passphrase here." },
 		KEYS,
-		{ view: "settings", targets: ["#settings_look"], tryIt: true, title: "Settings: look",
-			text: "Four designs and nine colour themes, in any combination. Try them now. “Open as a window” keeps these choices open over every view." },
-		{ view: "settings", targets: ["#settings_lan"], desktop: true, title: "Settings: tablet and phone",
-			text: "Turn on access and restart Starboard. Then open the link shown here on a device in your home network." },
-		{ view: "settings", targets: ["#settings_tour"], title: "That's it",
-			text: "You can start this tour again here at any time. Fly safe!" },
+		{ view: "settings", targets: ["#settings_look"], tryIt: true, title: "Design and colours",
+			text: "You can change how Starboard looks. Go ahead and try a few designs and colours." },
+		{ view: "settings", targets: ["#settings_lan"], desktop: true, title: "Tablet and phone",
+			text: "You can also use Starboard on a tablet or phone in your home network. Turn on access and restart Starboard, then open the link shown here on your device." },
+		{ view: "help", targets: ["#help_tour"], title: "That's it",
+			text: "If you want to see the tour again, you can start it here. This page also helps you when something doesn't work. Fly safe!" },
 	];
 	return forDevice(steps, phone);
+}
+
+/** The explanation a page gets the first time it is opened (first-look.js), null for the others. */
+export function firstLook(view, phone, { toggle = "", edit = "" } = {}) {
+	const keys = [toggle && `${toggle} hides and shows the overlay`, edit && `${edit} lets you move the tiles right in the game`].filter(Boolean).join(", and ");
+	return {
+		overlay: { title: "The Overlay page", text: [
+			"Here you set up the tiles that appear on top of your game. Add tiles from the list and drag them where you want them in the picture. If you click a tile in the picture, you can change its settings.",
+			...keys && !phone ? [`While you're playing, ${keys}.`] : [],
+		] },
+		map: { title: "The Map page", text: [
+			"The map shows the star systems and the last place you visited.",
+			phone ? "Move it with one finger and zoom with two. Tap a planet to see its landing zone, stations and moons." : "Drag the map to move it and use the mouse wheel to zoom. Click a planet to see its landing zone, stations and moons.",
+		] },
+		history: { title: "The History page", text: [
+			"Starboard remembers your play sessions, including contracts, kills, quantum jumps and money. They appear here after you've played.",
+			"All of this stays on your PC.",
+		] },
+	}[view] || null;
 }
 
 /** The box around all rects plus an edge, cut to `bounds`; null when nothing is left. */

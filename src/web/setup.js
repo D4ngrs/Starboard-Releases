@@ -1,8 +1,10 @@
 // Settings: the app itself (server and overlay state, restarts, quit; only in the app window) and the first-run setup
 // (game files, passphrase, admin prompt, import). Home shows a "Finish setup" card while a step is open.
 import { api, el, settings, toast, withToken } from "./core.js";
+import { popup } from "./popup.js";
 import { field, section } from "./settings.js";
-import { asksForUpdate, changelog, choices, needsWelcome, noteLines, overlayText, processText, ready, setupSteps, unfinished, updateText, versionText } from "./setup-logic.js";
+import { openGuide } from "./setup-guide.js";
+import { asksForUpdate, changelog, choices, needsWelcome, noteLines, overlayText, processText, setupSteps, unfinished, updateText, versionText } from "./setup-logic.js";
 
 const app = window.starboard || null;  // the bridge of the app window (app/preload.js)
 const LEGAL = "This is an unofficial Star Citizen app, not affiliated with the Cloud Imperium group of companies.";
@@ -20,6 +22,7 @@ let tasks = null;        // the app window's own steps
 let processes = null;    // the supervisor's state
 let update = null;       // app/updater.js; null where nothing updates
 let overlayHeard = false;
+let offersOverlay = false;  // the overlay wasn't allowed when Starboard started: the guide has a screen for it
 let picked = "";         // the chosen Data.p4k, not saved until the extraction starts
 let pollTimer = null;
 const ui = {};
@@ -91,19 +94,6 @@ async function runUpdate() {
 	if (update && update.status === "available") return update.error ? app.update.install() : askForUpdate();
 	localStorage.removeItem(UPDATE_LATER_KEY);  // asked for by hand: the popup may come again
 	return app.update.check();
-}
-
-/** A window over the page. `actions`: buttons; Esc closes it. */
-function popup(className, title, children, actions) {
-	const box = el("dialog", `popup ${className}`);
-	const row = el("div", "popup-actions");
-	row.append(...actions);
-	box.setAttribute("aria-label", title);
-	box.append(el("h2", "popup-title", title), ...children, row);
-	box.addEventListener("close", () => box.remove());
-	document.body.appendChild(box);
-	box.showModal();
-	return box;
 }
 
 function notesList(notes) {
@@ -212,35 +202,6 @@ function stepRow(id, label, note, ...controls) {
 	return row;
 }
 
-// The setup screen's own passphrase field; in Settings the Game connection card has it.
-function passphraseForm() {
-	const form = ui.passForm = el("form", "setup-controls");
-	const input = el("input");
-	input.type = "password";
-	input.autocomplete = "off";
-	input.placeholder = "Telemetry passphrase";
-	input.setAttribute("aria-label", "Telemetry passphrase");
-	const saveButton = el("button", "primary", "Save");
-	saveButton.type = "submit";
-	form.append(input, saveButton);
-	form.addEventListener("submit", async event => {
-		event.preventDefault();
-		const value = input.value.trim();
-		if (!value) return toast("Enter the telemetry passphrase first");
-		saveButton.disabled = true;
-		try {
-			await api("/api/settings", { method: "POST", body: { passphrase: value } });
-			input.value = "";
-			await api("/api/telemetry/reconnect", { method: "POST" });
-		} catch (error) {
-			toast(error.message);
-		}
-		saveButton.disabled = false;
-		refreshSetup();
-	});
-	return form;
-}
-
 async function extract() {
 	if (!picked) throw new Error("Choose the game folder first");
 	status = await api("/api/setup/game", { method: "POST", body: { p4k: picked } });
@@ -269,7 +230,7 @@ function setupCard() {
 	const rows = [
 		stepRow("assets", "Game icons and font", "", ...controls),
 		ui.bar,
-		stepRow("passphrase", "Telemetry passphrase", "", passphraseForm(), ui.enter = button("Enter", "ghost", () => {
+		stepRow("passphrase", "Telemetry passphrase", "", button("Enter", "ghost", () => {
 			const input = document.getElementById("settings_passphrase");
 			input.scrollIntoView({ block: "center" });
 			input.focus();
@@ -278,13 +239,14 @@ function setupCard() {
 	if (app) {
 		ui.register = button("Set up", "ghost", async () => {
 			if (!await app.tasks.registerHud()) toast("Not set up: Windows wasn't given permission");
-			tasks = await app.tasks.status();
+			await refreshSetup();
 		});
 		rows.push(stepRow("hudTask", "Start without the admin prompt", "", ui.register));
 		ui.import = stepRow("import", "Bring your old settings", "Copies buttons, overlay, connection and game icons from an old folder. The old folder stays as it is.",
 			button("Choose folder…", "ghost", importOld));
 		rows.push(ui.import);
 	}
+	if (app) rows.push(field("Setup guide", button("Open", "ghost", () => openSetup(true)), "Step by step, with a drawing of the switches in the game"));
 	const card = section("Setup", ...rows);
 	card.id = "settings_setup";
 	return card;
@@ -334,16 +296,13 @@ function drawSetup() {
 	if (status.error) note = `Didn't work: ${status.error}`;
 	mark("assets", ok, note);
 
-	mark("passphrase", status.passphrase_set, status.passphrase_set ? "Saved" : "The game shows it in its telemetry settings.");
+	mark("passphrase", status.passphrase_set, status.passphrase_set ? "Saved" : "In the game: Options, last tab, at the very end.");
 	if (app && tasks) {
 		mark("hudTask", tasks.hudTask, tasks.hudTask ? "The overlay starts without asking." : "The overlay needs admin rights to read the game's keys. Windows asks once, then never again.");
 		ui.register.hidden = Boolean(tasks.hudTask);
 		ui.import.hidden = !tasks.canImport;
 	}
-	const welcome = Boolean(ui.welcome);
-	ui.enter.hidden = welcome;
-	ui.passForm.hidden = !welcome || status.passphrase_set;
-	if (welcome) ui.finish.disabled = !ready(steps);
+	if (ui.welcome) ui.welcome.draw();
 	drawHome(open);
 }
 
@@ -377,41 +336,35 @@ function draw() {
 	drawSetup();
 }
 
-/** The setup screen: over everything below the title bar, with the Setup card of Settings in it. */
-function openWelcome() {
-	const card = document.getElementById("settings_setup");
-	const home = card.parentElement;
-	const shell = document.querySelector(".shell");
-	const box = el("section", "welcome");
-	box.setAttribute("aria-label", "Setup");
-	const inner = el("div", "welcome-inner");
-	const icon = document.querySelector(".hero-icon").cloneNode();
-	const close = () => {
-		home.prepend(card);
-		box.remove();
-		ui.welcome = null;
-		shell.inert = false;
-		document.documentElement.classList.remove("welcoming");
-	};
-	const later = button("Later", "ghost", () => {
-		sessionStorage.setItem(LATER_KEY, "1");
-		close();
+/** The setup guide (setup-guide.js). `again`: opened by hand. -> false where there is no app window. */
+export function openSetup(again = false) {
+	if (!app) return false;
+	if (ui.welcome || !status) return true;
+	ui.welcome = openGuide({
+		again, button, legal: LEGAL,
+		status: () => status,
+		tasks: () => tasks,
+		refresh: refreshSetup,
+		extract: p4k => { picked = p4k; return extract(); },
+		browse: async () => { await browse(); return picked; },
+		register: async () => {
+			if (!await app.tasks.registerHud()) toast("Not allowed: Windows wasn't given permission");
+			await refreshSetup();
+		},
+		importOld: tasks && tasks.canImport && !again ? importOld : null,
+		closed: () => { ui.welcome = null; },
+		look: async () => {  // with the demo, so that nothing is empty
+			sessionStorage.setItem(LATER_KEY, "1");
+			const played = await api("/api/demo", { method: "POST", body: { on: true } }).then(answer => answer.demo, () => false);  // refused: the game is there
+			document.dispatchEvent(new CustomEvent("setupfinished", { detail: { keepDemo: played } }));
+		},
+		finish: () => {
+			localStorage.setItem(FINISHED_KEY, "1");
+			document.dispatchEvent(new Event("setupfinished"));  // the tour, the first time (app.js)
+			return app.startHud();
+		},
 	});
-	ui.finish = button("Open Starboard", "primary", () => {
-		localStorage.setItem(FINISHED_KEY, "1");
-		close();
-		document.dispatchEvent(new Event("setupfinished"));  // the tour, the first time (app.js)
-		return app.startHud();
-	});
-	const actions = el("div", "welcome-actions");
-	actions.append(later, ui.finish);
-	inner.append(icon, el("h1", "welcome-title", "Welcome to Starboard"), el("p", "welcome-note", "A few steps and you're ready to fly."), card, actions, el("p", "legal", LEGAL));
-	box.appendChild(inner);
-	document.body.appendChild(box);
-	shell.inert = true;
-	document.documentElement.classList.add("welcoming");
-	ui.welcome = box;
-	draw();
+	return true;
 }
 
 // The first-start test's bar: always says that this isn't the user's own Starboard, and leads back to it.
@@ -429,7 +382,7 @@ export async function startSetup() {
 	if (tasks && tasks.firstStart) testBar();
 	const steps = setupSteps(status, tasks);
 	const later = sessionStorage.getItem(LATER_KEY) !== null;
-	if (needsWelcome(steps, { finished: localStorage.getItem(FINISHED_KEY) !== null, later })) openWelcome();
+	if (needsWelcome(steps, { finished: localStorage.getItem(FINISHED_KEY) !== null, later })) openSetup();
 	else if (!later) app.startHud();
 }
 
@@ -441,7 +394,11 @@ function schedule() {
 export async function refreshSetup() {
 	try {
 		status = await api("/api/setup/status");
-		if (app) tasks = await app.tasks.status();
+		if (app) {
+			tasks = await app.tasks.status();
+			offersOverlay = offersOverlay || Boolean(tasks) && !tasks.hudTask;
+			if (tasks) tasks.offersOverlay = offersOverlay;
+		}
 	} catch (error) {
 		// not reachable: the title bar says so; the last known state stays
 	}

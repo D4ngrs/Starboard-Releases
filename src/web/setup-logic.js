@@ -28,6 +28,32 @@ export function needsWelcome(steps, { finished, later }) {
 	return !ready(steps) || (!finished && unfinished(steps).length > 0);
 }
 
+/** The screens of the setup guide, in order (setup-guide.js). The overlay's needs the app window, and only while it isn't allowed yet. */
+export function guideScreens(status, tasks) {
+	return ["welcome", "game", "switches", "passphrase", ...tasks && tasks.offersOverlay ? ["overlay"] : [], "ready"];
+}
+
+/** Where the guide opens: at its start, or at what is still missing once something is done. `again`: opened by hand. */
+export function startScreen(status, tasks, again = false) {
+	const [assets, passphrase] = setupSteps(status, null).map(step => step.done);
+	if (!assets && !passphrase || again && assets && passphrase) return "welcome";
+	return !assets ? "game" : !passphrase ? "switches" : guideScreens(status, tasks).includes("overlay") ? "overlay" : "ready";
+}
+
+/** What GET /api/setup/connection says, in words. `last`: on the guide's last screen, where nothing is left to do; `debug`: false
+ *  while the game sends no performance values. */
+export function connectionNote(state, { last = false, debug = null } = {}) {
+	if (state === "ok" && debug === false) return { text: "Connected to your game, but “Game Telemetry Debug Info” is still set to No. Without it, Starboard can't show FPS, ping and server values.", state: "warn" };
+	if (state === "ok") return { text: "Connected to your game", state: "good" };
+	if (state === "wrong") return { text: "This passphrase doesn't match the one in your game. Please check it again, including the dashes. If you clicked “Regenerate”, the old passphrase no longer works.", state: "bad" };
+	if (state === "asking") return { text: "Asking the game…", state: "" };
+	if (state === "off" && last) return { text: "Starboard will connect automatically when you start the game.", state: "" };  // nothing is wrong
+	if (state === "off") {
+		return { text: "Your passphrase is saved, but Starboard can't reach the game. Check that it's running and that “Game Telemetry” is set to Yes. You can also continue and connect later.", state: "warn" };
+	}
+	return { text: "", state: "" };
+}
+
 /** The game installs to choose from: the found ones, and the saved one when it is somewhere else. */
 export function choices(status) {
 	const options = status.installs.map(item => ({ value: item.p4k, label: `${item.channel} (${item.p4k.replace(/[\\/]Data\.p4k$/i, "")})` }));

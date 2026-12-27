@@ -102,3 +102,12 @@ assert.equal(touchDevice(720, 2560), "edge-long");
 assert.deepEqual(["both", "buttons", "info"].map(show => editedTouchDevice(show)), ["edge", "edge-wide", "edge-wide"]);
 assert.deepEqual(["both", "info"].map(show => editedTouchDevice(show, { width: 720, height: 2560 })), ["edge-tall", "edge-long"]);
 assert.ok(hasScreens("phone") && hasScreens("edge-wide") && !hasScreens("tablet"));
+
+{  // the guide on the touchscreen: only about what is there
+	const { guideSteps } = await import("../../src/web/touch-guide.js");
+	const titles = (...of) => guideSteps(...of).map(step => step.title);
+	assert.deepEqual(titles(["buttons", "info"], false, true).slice(0, 2), ["Left: Buttons", "Right: Info"]);
+	assert.deepEqual(titles(["buttons", "info"], true, true).slice(0, 2), ["Top: Buttons", "Bottom: Info"]);
+	assert.equal(titles(["buttons", "info"], false, true).length, 5);
+	assert.deepEqual(titles(["info"], false, false), ["Info", "Different pages for different situations", "More than one page"]);
+}

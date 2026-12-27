@@ -53,7 +53,7 @@ def test_info_reset(monkeypatch, tmp_path):
 	c = client(monkeypatch, tmp_path)
 	reset = c.post("/api/layouts/info:nav/reset")
 	assert reset.status_code == 200
-	assert {w["tile"] for w in reset.json()["widgets"]} == {"fuel", "flight", "contract", "health", "location", "heart"}
+	assert {w["tile"] for w in reset.json()["widgets"]} == {"fuel", "flight", "quantum", "health", "location", "heart"}
 	assert c.post("/api/layouts/info:bogus/reset").status_code == 404
 
 

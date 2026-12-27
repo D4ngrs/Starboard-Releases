@@ -1,22 +1,26 @@
-// The tour: a short walk through the real app. Each step opens its view, lights up the controls it is about and says
-// what they do. The demo plays meanwhile, so nothing is empty. Shown once after the setup, and again from Settings.
+// The tour. It starts with things to do yourself, on a copy of the user's pages (practice.js): each step waits until you did it, or skip it.
+// Then, for those who want it, a short walk through the real app. Each step opens its view, lights up the controls it is about and says
+// what they do. The demo plays meanwhile, so nothing is empty. Shown once after the setup, and again from Help.
 // After an update with big changes a short one opens with only those (NEWS in tour-logic.js).
-import { api, el, isPhone, telemetry } from "./core.js";
-import { liveTile } from "./buttons.js";
-import { keyOf } from "./keys.js";
-import { NEWS, newsSteps, placeCard, tourDue, tourSteps, union } from "./tour-logic.js";
+import { api, el, isPhone, settings, telemetry } from "./core.js";
+import { B, liveTile, setPractice } from "./buttons.js";
+import { explained } from "./first-look.js";
+import { keyFrom, keyOf } from "./keys.js";
+import { isPractice, practicePresses, stepDone } from "./practice.js";
+import { NEWS, newsSteps, placeCard, practiceSteps, tourDue, tourSteps, union } from "./tour-logic.js";
 
 const SEEN_KEY = "sb_tour_seen";  // the NEWS of the last tour
 const EDGE = 8;  // px of light around the controls
 let tour = null;  // the running tour
 
-const visible = node => node && node.getClientRects().length > 0;
-const targets = step => step.targets.flatMap(selector => [...document.querySelectorAll(selector)]).filter(visible);
+const visible = node => node && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden";  // the closed menu
+const lit = step => tour.done && step.result || step.targets;
+const targets = step => lit(step).flatMap(selector => [...document.querySelectorAll(selector)]).filter(visible).slice(step.last && !tour.done ? -1 : 0);
 
 /** The lit area: the step's controls together, cut to the window. null: nothing of it is on the screen. */
 function litArea(step) {
 	const top = document.querySelector(".topbar").getBoundingClientRect().bottom;
-	const inBar = step.targets.some(selector => document.querySelector(".topbar").contains(document.querySelector(selector)));
+	const inBar = lit(step).some(selector => document.querySelector(".topbar").contains(document.querySelector(selector)));
 	return union(targets(step).map(node => node.getBoundingClientRect()), { left: 4, top: inBar ? 0 : top, right: innerWidth - 4, bottom: innerHeight - 4 }, EDGE);
 }
 
@@ -38,7 +42,7 @@ function draw() {
 		shade.style.clipPath = "none";
 	}
 	const place = placeCard(area, { width: card.offsetWidth, height: card.offsetHeight }, { width: innerWidth, height: innerHeight });
-	Object.assign(card.style, { left: `${place.left}px`, top: `${place.top}px` });
+	Object.assign(card.style, { left: `${step.side && !tour.done ? innerWidth - card.offsetWidth - 14 : place.left}px`, top: `${place.top}px` });
 }
 
 /** The step's little drawing: two tiles become one. */
@@ -74,29 +78,83 @@ function editing(on) {
 	document.dispatchEvent(new CustomEvent("touredit", { detail: on }));
 }
 
+/** What the practice looks like now. */
+function look() {
+	const overlay = tour.step.view === "overlay";
+	return { ready: overlay || isPractice(B.layout.view), view: overlay ? "overlay" : B.surface, page: B.layout.view, editing: B.editing, presses: practicePresses(), keys: tour.keys,
+		widgets: B.layout.widgets.map(({ id, col, row, colspan, rowspan }) => ({ id, col, row, colspan, rowspan })) };
+}
+
+/** Has the step's task been done? */
+function watch() {
+	const { step, card, text, next } = tour;
+	if (!step.done || tour.done || document.querySelector("#canvas .dragging")) return;
+	const now = look();
+	if (!tour.before) {  // the page opens a moment later
+		if (now.ready && now.view === step.view && now.editing === Boolean(step.edit)) tour.before = now;
+		return;
+	}
+	if (!stepDone(step.done, tour.before, now)) return;
+	tour.done = true;
+	card.classList.add("done");
+	text.textContent = step.yes;  // in place of the task, which is done
+	showNext();
+	next.focus({ preventScroll: true });
+}
+
+function showNext() {
+	const { step, steps, index, next, end } = tour, open = Boolean(step.done) && !tour.done;
+	next.textContent = step.choice ? "Show me the rest" : open ? "Skip" : index === steps.length - 1 ? "Done" : "Next";
+	next.className = open || step.choice ? "ghost" : "primary";
+	end.textContent = step.choice ? "Done" : "End tour";
+	end.className = step.choice ? "primary" : "ghost";
+	end.hidden = index === steps.length - 1;
+}
+
+function hideStage(on) {
+	document.getElementById("ovt_stage")?.classList.toggle("tour-away", on);
+}
+
 function go(index) {
 	const { steps, title, text, count, back, next, showView } = tour;
 	if (index >= steps.length) return endTour();
 	const step = tour.step = steps[tour.index = Math.max(0, index)];
+	Object.assign(tour, { done: false, before: null, keys: 0 });
+	tour.card.classList.remove("done");
+	hideStage(false);
+	if (tour.practice !== Boolean(step.practice)) setPractice(tour.practice = Boolean(step.practice));
+	if (step.practice) tour.editing = B.editing;  // the steps switch it themselves
 	if (!step.edit) editing(false);
 	showView(step.view);
 	if (step.edit) editing(true);
+	if (!step.practice) explained(step.view);
+	if (B.editing) B.editHooks.deselect();  // the settings of the last step's tile would cover others
 	tour.live = null;
 	tour.card.classList.toggle("wide", Boolean(step.live));
+	tour.card.classList.toggle("practice", Boolean(step.practice && !step.choice));
 	tour.art.replaceChildren(...step.art ? [drawing(step.art)] : []);
 	if (step.live) showLive(step.live);
 	tour.shown = null;
-	document.querySelector(".shell").inert = !step.tryIt;  // only look, except where trying is the point
+	document.querySelector(".shell").inert = !step.tryIt && !step.done;  // only look, except where trying is the point
+	document.querySelector(".topbar").inert = !step.menu;
 	title.textContent = step.title;
 	text.textContent = step.text;
-	count.textContent = `${tour.index + 1} of ${steps.length}`;
+	const part = steps.filter(one => Boolean(one.practice) === Boolean(step.practice));  // the practice and the rest count for themselves
+	count.textContent = `${part.indexOf(step) + 1} of ${part.length}`;
 	back.hidden = tour.index === 0;
-	next.textContent = tour.index === steps.length - 1 ? "Done" : "Next";
+	showNext();
 	draw();
-	next.focus({ preventScroll: true });
+	(step.choice ? tour.end : next).focus({ preventScroll: true });
 }
 
 function onKey(event) {
+	if (tour.step.done) {  // the keys belong to what is tried
+		const key = tour.step.done === "keys" && !event.repeat && keyFrom(event), wanted = settings.keys && settings.keys.toggle;
+		if (!key || !wanted || ["vk", "ctrl", "shift", "alt"].some(part => key[part] !== wanted[part])) return;
+		hideStage(++tour.keys % 2 === 1);
+		event.preventDefault();
+		return event.stopPropagation();
+	}
 	const inField = event.target.closest && event.target.closest("select, input");
 	if (event.key === "Escape") endTour();
 	else if (event.key === "ArrowRight" && !inField) go(tour.index + 1);
@@ -113,13 +171,16 @@ function button(text, className, action) {
 	return b;
 }
 
+/** Whether some tour, also one of an older version, was shown here. */
+export const tourSeen = () => localStorage.getItem(SEEN_KEY) !== null;
+
 /** The tour that is due by itself, if any: the full one after the setup, the short one after an update with big changes. */
-export function startDueTour(showView, { setup = false } = {}) {
+export function startDueTour(showView, { setup = false, keepDemo = false } = {}) {
 	const due = tourDue(localStorage.getItem(SEEN_KEY), setup);
-	if (due) startTour(showView, due === "news");
+	if (due) startTour(showView, due === "news", keepDemo);
 }
 
-export async function startTour(showView, news = false) {
+export async function startTour(showView, news = false, keepDemo = false) {
 	if (tour) return;
 	localStorage.setItem(SEEN_KEY, NEWS);
 	const shade = el("div", "tour-shade"), light = el("div", "tour-light"), card = el("section", "tour-card");
@@ -128,23 +189,24 @@ export async function startTour(showView, news = false) {
 	card.setAttribute("aria-label", "Tour");
 	text.setAttribute("aria-live", "polite");
 	const back = button("Back", "ghost", () => go(tour.index - 1)), next = button("Next", "primary", () => go(tour.index + 1));
-	const row = el("div", "tour-actions");
-	row.append(count, button("End tour", "ghost", endTour), back, next);
+	const row = el("div", "tour-actions"), end = button("End tour", "ghost", endTour);
+	row.append(count, end, back, next);
 	card.append(title, art, text, row);
 	document.body.append(shade, light, card);
 	document.documentElement.classList.add("touring");
-	document.querySelector(".topbar").inert = true;
-	tour = { showView, steps: news ? newsSteps(isPhone()) : tourSteps(isPhone(), { toggle: keyOf("toggle"), edit: keyOf("edit") }), editing: false, art, shade, light, card, title, text, count, back, next, demo: false };
+	const keys = { toggle: keyOf("toggle"), edit: keyOf("edit") };
+	tour = { showView, steps: news ? newsSteps(isPhone()) : [...practiceSteps(isPhone(), keys), ...tourSteps(isPhone(), keys)], practice: false, end, editing: false, art, shade, light, card, title, text, count, back, next, demo: false };
 	addEventListener("keydown", onKey, true);
 	addEventListener("resize", draw);
 	let ticks = 0;
 	tour.timer = setInterval(() => {
 		if (++ticks % 5 === 0 && tour.live) tour.live();
+		watch();
 		draw();
 	}, 150);  // the pages under it change while the demo plays
 	go(0);
 	const running = tour;
-	if (telemetry && telemetry.demo) return;  // already playing: leave it on afterwards too
+	if (keepDemo || telemetry && telemetry.demo) return;  // already playing: leave it on afterwards too
 	try {
 		running.demo = (await api("/api/demo", { method: "POST", body: { on: true } })).demo;
 	} catch (error) { /* the game is running: its own data shows */ }
@@ -158,7 +220,9 @@ function stopDemo(ended) {
 
 export function endTour() {
 	if (!tour) return;
-	editing(false);
+	hideStage(false);
+	if (tour.practice) setPractice(false);  // ends its edit mode too
+	else editing(false);
 	const ended = tour;
 	tour = null;
 	clearInterval(ended.timer);

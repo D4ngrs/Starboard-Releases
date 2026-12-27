@@ -116,3 +116,51 @@ def test_extract_error_is_reported(monkeypatch, tmp_path):
 	assert wait_until(lambda: c.get("/api/setup/status").json()["error"] is not None)
 	s = c.get("/api/setup/status").json()
 	assert "disk full" in s["error"] and s["assets"] == "missing"
+
+
+class Refusal(server.grpc.RpcError):
+	def __init__(self, code):
+		self._code = code
+
+	def code(self):
+		return self._code
+
+
+def test_connection_says_what_is_wrong(monkeypatch, tmp_path):
+	c, _ = client(monkeypatch, tmp_path)
+	answers = {"right": [], "wrong": server.grpc.StatusCode.UNAUTHENTICATED, "off": server.grpc.StatusCode.UNAVAILABLE}
+
+	def ask(passphrase):
+		if passphrase != "right":
+			raise Refusal(answers[passphrase])
+		return []
+
+	monkeypatch.setattr(server, "mock_mode", False)
+	monkeypatch.setattr(server, "list_triggerable_actions", ask)
+	monkeypatch.setattr(server, "latest", {"game": "connecting", "demo": False})
+	for passphrase, state in ((None, "none"), ("right", "ok"), ("wrong", "wrong"), ("off", "off")):
+		monkeypatch.setattr(server, "passphrase", passphrase)
+		assert c.get("/api/setup/connection").json()["state"] == state
+	monkeypatch.setattr(server, "passphrase", "right")
+	assert c.get("/api/setup/connection").json()["debug"] is None  # no frame yet
+	for performance, debug in ((None, False), ({"fps": 60}, True)):
+		server.latest.update(game="GAME_STATE_IN_GAME", info={"performance": performance})
+		assert c.get("/api/setup/connection").json()["debug"] is debug
+
+
+def test_a_wrong_passphrase_is_shown(monkeypatch):
+	import asyncio
+	sent = []
+
+	async def broadcast(payload):
+		sent.append(payload["game"])
+
+	monkeypatch.setattr(server, "latest", {"game": "connecting", "demo": False})
+	monkeypatch.setattr(server, "before_demo", {})
+	monkeypatch.setattr(server, "broadcast", broadcast)
+	server.refused.set()
+	asyncio.run(server.say_refused())
+	assert sent == ["wrong passphrase"] and not server.refused.is_set()
+	server.latest.update(game="GAME_STATE_IN_GAME", demo=True)  # a demo plays on, and ends in it
+	asyncio.run(server.say_refused())
+	assert server.latest["game"] == "GAME_STATE_IN_GAME" and server.before_demo["game"] == "wrong passphrase"
