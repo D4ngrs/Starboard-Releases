@@ -76,6 +76,10 @@ assert.ok(!draw({}, { time: false }).includes("<time"));
 assert.ok(!draw({}, { text: false }).includes(">Ship kills<"));
 assert.ok(draw({ height: 400 }).includes("failed"));
 
+// Ships: your own losses show, those destroyed nearby only when asked for, a likely kill says so.
+const ships = { ...data, sample: false, events: [[1.8e9, "ship_lost", null, "M80"], [1.8e9, "wreck", null, "Hornet"], [1.8e9, "kill_likely", null, "Aurora"]] };
+assert.ok(draw({ data: ships }).includes("M80") && draw({ data: ships }).includes(">likely<") && !draw({ data: ships }).includes("Hornet") && draw({ data: ships }, { around: true }).includes("Hornet"));
+
 // Only the period's events, names made safe, and something to read when there are none.
 const now = 1.8e9, own = events => ({ ...data, sample: false, since: { session: now - 100, today: now - 100, week: 0 }, events });
 assert.ok(draw({ data: own([[now - 200, "kill", null, "Old"]]) }).includes("Nothing yet"));

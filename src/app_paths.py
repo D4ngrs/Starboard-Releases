@@ -66,6 +66,10 @@ def history_path():
 	return data_dir() / "history.db"
 
 
+def blueprints_path():
+	return data_dir() / "blueprints.json"
+
+
 def last_place_path():
 	"""Where the player was last (src/star_map.py), for the map after a start."""
 	return data_dir() / "last-place.json"

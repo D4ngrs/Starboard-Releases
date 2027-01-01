@@ -25,11 +25,11 @@ function button(text, className, action) {
 
 const where = () => mapData.where;
 const system = () => ui.system || (where() && where().system) || "stanton";
-/** The place told about: the one picked, or the planet the player is at (in a jump, the one it goes to). */
+/** The place told about: the one picked, or the planet the player is at (in a jump, the one it goes to, or came from when that isn't on the map). */
 function picked() {
 	if (ui.picked !== null) return ui.picked;
 	const { jump, place, system: mine } = where() || {};
-	const near = mine === system() && mapData.book.anchor(jump ? jump.to : place);
+	const near = mine === system() && mapData.book.anchor(jump ? jump.to || jump.from : place);
 	return near ? near.id : "";
 }
 

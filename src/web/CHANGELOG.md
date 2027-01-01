@@ -1,5 +1,19 @@
 # What's new in Starboard
 
+## 0.8.0 (2027-01-02)
+- History and Activity: ships you lost, and what destroyed them
+- History: ships destroyed near you with owner and attacker, and kills that were likely yours
+- History: likely assists, when your party destroys the ship you were firing at
+- History: adds destroyed ships from the game's logs of the last two weeks to your saved sessions
+- History: blueprints under the contract that gave them, also for saved sessions of the last two weeks
+- History: a new Blueprints list with groups, size, grade, class and search, from all the game's logs still on your PC
+- Blueprints: tell Starboard when a wipe took them; nothing is deleted, and you can undo it
+- New button page for salvaging, opens by itself in salvage mode
+- The default Salvage info page now also has Contract, Balance and Zone
+- Fixed: the map lost your last known place after a jump to somewhere it doesn't show
+- Scan signature tile: says that you can tap it to enter a number
+- Tablet and phone: scan a QR code in Settings instead of typing the link
+
 ## 0.7.0 (2026-12-27)
 - New setup: one question per screen, with a drawing of the three switches in the game's options
 - New tour: try everything yourself on a copy of your pages, nothing is saved or sent to the game

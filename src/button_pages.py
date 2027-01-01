@@ -83,6 +83,34 @@ PAGES = [
 			 ("v_emergency_exit", "vehicles-seat-operator-modes_emergencyexit-icon")],
 		],
 	},
+	{
+		# The seat's salvage mode, for pilot and crew alike. The first button leaves it; the last rows fly the ship.
+		"id": "salvage", "label": "Salvage",
+		"rows": [
+			[("v_set_salvage_mode", "vehicles-seat-operator-modes_salvage-mode-icon"),
+			 ("v_salvage_focus_all_heads", "vehicles-salvage_focus-all-salvage-heads"),
+			 ("v_salvage_focus_left", "vehicles-salvage_focus-left-salvage-heads"),
+			 ("v_salvage_focus_right", "vehicles-salvage_focus-right-salvage-heads"),
+			 ("v_salvage_focus_fracture", "vehicles-salvage_focus-fracture-tool"),
+			 ("v_salvage_focus_disintegrate", "vehicles-salvage_focus-disintegration-tool")],
+			[("v_salvage_toggle_gimbal_mode", "vehicles-salvage_gimball-icon"),
+			 ("v_salvage_reset_gimbal", "vehicles-salvage_salvage-gimball-reset"),
+			 ("v_salvage_decrease_beam_spacing", "vehicles-salvage_decrease-beam-spacing-icon"),
+			 ("v_salvage_increase_beam_spacing", "vehicles-salvage_increase-beam-spacing-icon"),
+			 ("v_salvage_toggle_beam_spacing_axis", "vehicles-salvage_salvage-beam-axis-toggle-icon"),
+			 ("tractor_beam_vehicle_decrease_distance", "vehicles-salvage_decrease-beam-distance-text"),
+			 ("tractor_beam_vehicle_increase_distance", "vehicles-salvage_increase-beam-distance-text")],
+			[("v_salvage_cycle_modifiers_focused", "vehicles-salvage_cycle-focused-modifiers-icon"),
+			 ("v_salvage_cycle_modifiers_left", "vehicles-salvage_cycle-left-modifiers-icon"),
+			 ("v_salvage_cycle_modifiers_right", "vehicles-salvage_cycle-right-modifiers-icon"),
+			 ("v_salvage_cycle_modifiers_structural", "vehicles-salvage_cycle-structure-modifiers-icon"),
+			 ("v_invoke_ping", "flight-radar_ping-icon1"), ("v_set_scan_mode", "vehicles-seat-operator-modes_scan-mode-icon"),
+			 ("v_lights", None)],
+			[("v_ifcs_vector_decoupling_toggle", None), ("v_ifcs_speed_limiter_toggle", "flight-movement_speed-limiter"),
+			 ("v_master_mode_cycle", None), ("v_toggle_landing_system", None), ("v_vtol_toggle", None),
+			 ("v_toggle_all_doors", None), ("v_toggle_all_doorlocks", None)],
+		],
+	},
 ]
 
 # Easy to hit by accident and costly: these fire on release, so sliding off cancels.
@@ -118,11 +146,13 @@ def page_list():
 	return [{"id": page["id"], "label": page["label"], "view": PAGE_PREFIX + page["id"]} for page in PAGES]
 
 
-def page_for_player(locomotion, crew_role):
+def page_for_player(locomotion, crew_role, operator_mode=None):
 	"""Which page fits the player now, or None to keep the current one (no actor data)."""
 	if locomotion in ("ACTOR_LOCOMOTION_STATE_ON_FOOT", "ACTOR_LOCOMOTION_STATE_EVA"):
 		return "on_foot"
 	if locomotion == "ACTOR_LOCOMOTION_STATE_SEATED":
+		if operator_mode == "ACTOR_OPERATOR_MODE_SALVAGE":
+			return "salvage"
 		if crew_role == "ACTOR_CREW_ROLE_PILOT":
 			return "pilot"
 		if crew_role == "ACTOR_CREW_ROLE_GUNNER":

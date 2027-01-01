@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timedelta
 
 GAP_S = 30 * 60  # as in history.py
-KINDS = ("kill", "contract_done", "contract_failed", "contract_left", "quantum", "balance")
+KINDS = ("kill", "kill_likely", "ship_lost", "wreck", "contract_done", "contract_failed", "contract_left", "quantum", "balance")
 DAYS = 7
 
 
@@ -16,7 +16,7 @@ def midnight(now, days_back=0):
 
 
 class Activity:
-	LISTED = 200  # as many as the largest tile could show, and more
+	LISTED = 400  # as many as the largest tile could show, and more
 
 	def __init__(self):
 		self.began = self.seen = None  # the session: its start, and when the game last sent something

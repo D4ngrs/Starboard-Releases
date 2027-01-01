@@ -272,6 +272,7 @@ def test_the_demo_has_its_own_sessions_and_deletes_nothing(monkeypatch, tmp_path
 	monkeypatch.setattr(server, "demo_store", None)
 	page = c.get("/api/history/page").json()
 	assert page["demo"] and len(page["sessions"]) == 9 and {"kill", "contract_done", "quantum", "balance"} <= {event[1] for event in page["events"]}
+	assert {"wreck", "ship_lost"} <= {event[1] for event in page["events"][-4:]}  # at the top, for the tour
 	assert all(any(one["began"] <= event[0] <= one["ended"] for one in page["sessions"]) for event in page["events"])
 	assert c.get(f"/api/history/session/{page['sessions'][0]['id']}").json()["samples"]
 	assert c.delete("/api/history/session/1").status_code == 409

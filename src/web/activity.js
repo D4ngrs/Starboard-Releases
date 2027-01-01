@@ -3,7 +3,7 @@
 // the rest are its parts. Pure: Node tests import it.
 
 const part = (key, label, on = true) => ({ key, label, on });
-export const ACTIVITY_PARTS = [part("kills", "Ship kills"), part("contracts", "Contracts"), part("jumps", "Quantum jumps"), part("money", "Money"),
+export const ACTIVITY_PARTS = [part("kills", "Ship kills"), part("losses", "Ships lost"), part("around", "Destroyed nearby", false), part("contracts", "Contracts"), part("jumps", "Quantum jumps"), part("money", "Money"),
 	part("counts", "Counts"), part("list", "List"), part("icon", "Symbols"), part("text", "Names"), part("time", "Time")];
 export const PERIODS = [["session", "This session"], ["today", "Today"], ["week", "Last 7 days"]];
 export const periodOf = widget => (widget && widget.activity && widget.activity.period) || "session";
@@ -17,6 +17,9 @@ export function setPeriod(widget, period) {
 /** Each kind: the part that shows it, its game icon, what the list says without a name of its own, and what it adds to one. */
 const KINDS = {
 	kill: { part: "kills", icon: "guns", name: "Ship destroyed" },
+	kill_likely: { part: "kills", icon: "guns", name: "Ship destroyed", note: "likely", color: "var(--ink-subtle)" },
+	ship_lost: { part: "losses", icon: "mode-scm", name: "Ship lost", note: "lost", color: "var(--bad)" },
+	wreck: { part: "around", icon: "guns", name: "Ship destroyed", note: "nearby", color: "var(--ink-subtle)" },
 	contract_done: { part: "contracts", icon: "contract", name: "Contract completed" },
 	contract_failed: { part: "contracts", icon: "contract", name: "Contract failed", note: "failed", color: "var(--bad)" },
 	contract_left: { part: "contracts", icon: "contract", name: "Contract abandoned", note: "abandoned", color: "var(--ink-subtle)" },

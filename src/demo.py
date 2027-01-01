@@ -234,9 +234,20 @@ SESSIONS = ((0, None, 161, ("Gladius",)), (1, 20.25, 185, ("Cutlass Black",)), (
 	(6, 21, 95, ("Gladius",)), (9, 19.6, 140, ("Prospector",)), (11, 16.4, 205, ("Galaxy", "Gladius")), (17, 20, 118, ("Cutlass Black",)), (24, 13.2, 230, ("Galaxy",)))
 
 
+BLUEPRINTS = {"Arclight Pistol": ("Pistol", None, None, "Laser"), "Venture Core": ("Light Armor", None, None, None), "FR-66": ("Shield Generator", 1, "A", "Military"),
+	"Attrition-1 Repeater": ("Laser Repeater", 1, None, None), "ParaMed Refill": ("MedGel Refill", None, None, None), "Monde Arms": ("Heavy Armor", None, None, None),
+	"NDB-30 Repeater": ("Neutron Repeater", 3, None, None), "S71 Rifle Magazine": ("Magazine", None, None, None), "S71 Rifle": ("Assault Rifle", None, None, "Ballistic"),
+	"Testudo Core": ("Medium Armor", None, None, None), "JS-300": ("Power Plant", 1, "A", "Military")}
+
+
+def demo_blueprints(store):
+	"""The History page's list: those of the demo's sessions, newest first."""
+	return [{"name": event["text"], "t": event["t"], "contract": event["data"]["contract"], **dict(zip(("type", "size", "grade", "class"), BLUEPRINTS[event["text"]]))} for event in reversed(store.events()) if event["kind"] == "blueprint"]
+
+
 def demo_history(store, now):
 	"""Fill an empty history.Store: the same sessions every time, counted back from now."""
-	chance, balance = random.Random(7), 1_240_000
+	chance, balance, prints = random.Random(7), 1_240_000, iter(BLUEPRINTS)
 	for days, hour, minutes, ships in reversed(SESSIONS):
 		began = now - 60 - minutes * 60 if hour is None else midnight(now, days) + hour * 3600
 		samples, events = [], []
@@ -257,13 +268,22 @@ def demo_history(store, now):
 			add(start + flown * 0.45, "quantum_end", text=place)
 			for _ in range(chance.randint(0, 3) if ship != "Prospector" else 0):
 				add(start + flown * chance.uniform(0.5, 0.75), "kill", text=chance.choice(("Gladius", "Cutlass Black", "Arrow", "Buccaneer", "Avenger Titan")))
+			if chance.random() < 0.3:
+				add(start + flown * 0.6, "wreck", text=chance.choice(("Hornet F7A Mk1", "Freelancer")), data={"how": chance.choice(("player", "npc", "crash"))})
 			if chance.random() < 0.7:
-				add(start + flown * 0.78, "contract_done" if chance.random() < 0.85 else "contract_failed", text=chance.choice(("Patrol Dangerous Sector", "Small Cargo Haul", "Bounty", "Recover Lost Cargo")))
+				kind, title, at = "contract_done" if chance.random() < 0.85 else "contract_failed", chance.choice(("Patrol Dangerous Sector", "Small Cargo Haul", "Bounty", "Recover Lost Cargo")), start + flown * 0.78
+				add(at, kind, text=title)
+				if kind == "contract_done" and title != "Small Cargo Haul" and (name := next(prints, None)):
+					add(at + 0.5, "blueprint", text=name, data={"contract": title, "ended": at})
 			change = chance.choice((45000, 32500, 18000, 12000, 7800, -11100, -28400))
 			balance += change
 			add(start + flown * 0.8, "balance", change, data={"balance": balance})
-			add(start + flown * 0.95, "landed", text=ship)
-			add(start + flown, "ship_left", text=ship)
+			if days == 0 and flight == flights - 1:  # the newest ends with a lost ship: the tour's step about them shows it
+				add(start + flown * 0.88, "wreck", text="Cutlass Black", data={"how": "npc"})
+				add(start + flown * 0.95, "ship_lost", text=ship, data={"how": "npc"})
+			else:
+				add(start + flown * 0.95, "landed", text=ship)
+				add(start + flown, "ship_left", text=ship)
 			for second in range(0, int(flown), 5):
 				way = second / flown
 				rise = max(0.0, min(1.0, (way - 0.04) * 9, (0.95 - way) * 9))

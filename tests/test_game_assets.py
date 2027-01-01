@@ -70,3 +70,33 @@ def test_the_mobiglas_icon_is_framed_once(tmp_path):
 	assert 'viewBox="45 56 73 73"' in framed and "<path/>" in framed
 	game_assets.fit_mobiglas(tmp_path)
 	assert icon.read_text(encoding="utf-8") == framed
+
+
+TOOL = b'<?xml version="1.0"?><svg viewBox="0 0 40 40"><path d="M1,1z"/></svg>'
+
+
+def test_new_icons_are_added_to_an_older_copy(tmp_path):
+	out, p4k = tmp_path / "out", tmp_path / "Data.p4k"
+	out.mkdir()
+	fake_p4k(p4k, {game_assets.V + game_assets.ICONS["salvage-tool"]: TOOL, game_assets.V + game_assets.ICONS["uec"]: b"<svg>new</svg>"})
+	assert game_assets.icons_to_add(out) == []  # nothing copied yet: the setup does it
+	(out / "hud-font.json").write_text("{}")
+	(out / "uec.svg").write_text("<svg>old</svg>")
+	assert "salvage-tool" in game_assets.icons_to_add(out) and "uec" not in game_assets.icons_to_add(out)
+	assert game_assets.add_icons(p4k, out) == ["salvage-tool"]
+	assert (out / "uec.svg").read_text() == "<svg>old</svg>"
+	left, right = ((out / f"salvage-tool-{side}.svg").read_text() for side in ("left", "right"))
+	assert '<path d="M1,1z"/>' in left and "<?xml" not in left and left != right
+	assert "salvage-tool" not in game_assets.icons_to_add(out)
+
+
+def test_every_button_symbol_comes_from_the_game(tmp_path):
+	"""Each name in game-icons.js is a file the copy makes; and the salvage page has one for every button."""
+	import re
+	text = (Path(__file__).resolve().parents[1] / "src" / "web" / "game-icons.js").read_text(encoding="utf-8")
+	aliases = dict(re.findall(r'"([^"]+)": "([^"]+)"', text[text.index("export const ALIASES"):]))
+	made = {"landing-gear-none", "landing-gear-up", "beam-closer", "beam-wider",
+		*(f"{name}-{side}" for name in ("salvage-tool", "salvage-efficiency") for side in ("left", "right"))}
+	assert set(aliases.values()) <= set(game_assets.ICONS) | made
+	from src.button_pages import DEFAULT_PAGE_LAYOUTS
+	assert all(w["icon"] in aliases for w in DEFAULT_PAGE_LAYOUTS["page:salvage"]["widgets"] if "icon" in w)

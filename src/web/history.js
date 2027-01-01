@@ -1,9 +1,11 @@
 // The History page: the saved play sessions, one of them in detail, or everything of a period together.
+// The blueprints received are in blueprints.js.
 // Read from GET /api/history/page and /api/history/session/<id>; the counting and drawing is in history-logic.js.
 import { api, el, isPhone, onTelemetry, toast, withToken } from "./core.js";
 import { money } from "./activity.js";
+import { anyBlueprints, blueprintNodes, blueprintTools, exportBlueprints, loadBlueprints } from "./blueprints.js";
 import { ask } from "./popup.js";
-import { GROUPS, KINDS, MEASURES, PERIODS, balanceLine, barChart, clock, countsOf, csvOf, dayName, dayStart, duration, eventsOf, lineChart, ofGroup, periodStart, playTime, pointAt, reading, runsOf, shipsOf } from "./history-logic.js";
+import { GROUPS, KINDS, MEASURES, PERIODS, balanceLine, barChart, clock, countsOf, csvOf, dayName, dayStart, detailOf, duration, eventsOf, lineChart, noteOf, ofGroup, periodStart, playTime, pointAt, reading, rowsOf, runsOf, shipsOf, withAssists, withBlueprints } from "./history-logic.js";
 
 const ROWS = 200;  // drawn at once; more on request
 const REFRESH_MS = 30000;
@@ -38,20 +40,23 @@ function build() {
 	const modes = el("div", "segmented");
 	modes.setAttribute("role", "group");
 	modes.setAttribute("aria-label", "Show");
-	parts.modes = [["sessions", "Sessions"], ["all", "Everything"]].map(([mode, text]) => {
-		const node = button(text, "", () => { ui.mode = mode; ui.rows = ROWS; ui.open = false; draw(); });
+	parts.modes = [["sessions", "Sessions"], ["all", "Everything"], ["blueprints", "Blueprints"]].map(([mode, text]) => {
+		const node = button(text, "", () => { ui.mode = mode; ui.rows = ROWS; ui.open = false; draw(); load(); });
 		node.dataset.mode = mode;
 		return node;
 	});
 	modes.append(...parts.modes);
 	parts.save = button("Export", "", save);
-	parts.save.title = "Save the events shown here as a table (CSV)";
-	bar.append(el("h1", "page-title", "History"), modes, el("span", "spacer"), select("Period", PERIODS, "period"), select("Events", GROUPS, "group"), parts.save);
+	parts.save.title = "Save what is shown here as a table (CSV)";
+	parts.events = [select("Period", PERIODS, "period"), select("Events", GROUPS, "group")];
+	parts.prints = blueprintTools(draw);
+	bar.append(el("h1", "page-title", "History"), modes, el("span", "spacer"), ...parts.events, ...parts.prints, parts.save);
 	body = el("div", "hist-body");
 	view.append(bar, body);
 }
 
 async function load() {
+	if (ui.mode === "blueprints") return loadPrints();
 	const mine = ++loading;
 	try {
 		const got = await api(`/api/history/page?since=${periodStart(ui.period, now())}`);
@@ -60,11 +65,21 @@ async function load() {
 		const news = JSON.stringify([got, dayStart(now())]);
 		if (news === shown) return;
 		shown = news;
-		data = got;
+		data = { ...got, events: withBlueprints(withAssists(got.events)) };
 		flights.clear();
 		draw();
 	} catch (error) {
 		if (mine === loading && !data) body.replaceChildren(el("p", "hist-empty", "The history can't be loaded right now."));
+	}
+}
+
+async function loadPrints() {
+	const mine = ++loading;
+	try {
+		const news = await loadBlueprints(() => { if (!view.hidden && ui.mode === "blueprints") loadPrints(); });
+		if (news && mine === loading) draw();
+	} catch (error) {
+		if (mine === loading && !body.children.length) body.replaceChildren(el("p", "hist-empty", "The blueprints can't be loaded right now."));
 	}
 }
 
@@ -76,9 +91,20 @@ function shownEvents() {
 }
 
 function draw() {
-	if (!data) return;
-	if (!picked()) ui.picked = data.sessions.length ? data.sessions[0].id : null;
+	const listing = ui.mode === "blueprints";
 	for (const node of parts.modes) node.setAttribute("aria-pressed", String(node.dataset.mode === ui.mode));
+	for (const node of parts.events) node.hidden = listing;
+	for (const node of parts.prints) node.hidden = !listing;
+	if (listing) {
+		view.classList.remove("open");
+		parts.save.disabled = !anyBlueprints();
+		const groups = body.querySelector(".hist-groups"), at = groups ? groups.scrollTop : 0;
+		body.replaceChildren(...blueprintNodes());
+		if (groups && body.querySelector(".hist-groups")) body.querySelector(".hist-groups").scrollTop = at;
+		return;
+	}
+	if (!data) return body.replaceChildren();
+	if (!picked()) ui.picked = data.sessions.length ? data.sessions[0].id : null;
 	parts.save.disabled = !shownEvents().length;
 	view.classList.toggle("open", ui.open);
 	if (!data.sessions.length) return body.replaceChildren(empty());
@@ -112,8 +138,8 @@ function sessionList() {
 }
 
 function counts(events, played) {
-	const { kills, contracts, jumps, money: net } = countsOf(events), box = el("div", "hist-counts");
-	const cells = [...(played == null ? [] : [[duration(played), "Play time"]]), [kills, "Ship kills"], [contracts, "Contracts"], [jumps, "Jumps"], [money(net), "aUEC", net > 0]];
+	const { kills, assists, lost, contracts, blueprints, jumps, money: net } = countsOf(events), box = el("div", "hist-counts");
+	const cells = [...(played == null ? [] : [[duration(played), "Play time"]]), [kills, "Ship kills"], ...(assists ? [[assists, "Likely assists"]] : []), [lost, "Ships lost"], [contracts, "Contracts"], ...(blueprints ? [[blueprints, "Blueprints"]] : []), [jumps, "Jumps"], [money(net), "aUEC", net > 0]];
 	for (const [value, name, good] of cells) {
 		const cell = el("div");
 		const number = el("b", good ? "good" : "", String(value));
@@ -230,18 +256,20 @@ function everything() {
 
 /** Newest first; with `point`, the event under the pointer is shown in the graph too. */
 function eventList(events, point) {
-	const box = el("div", "hist-events"), list = events.toReversed();
+	const box = el("div", "hist-events"), list = rowsOf(events, ui.group).toReversed();
 	if (!list.length) box.append(el("p", "hist-none", ui.group === "all" ? "Nothing happened that Starboard notes" : "No such events here"));
 	let day = null;
-	for (const [t, kind, value, text, balance] of list.slice(0, ui.rows)) {
+	for (const [t, kind, value, text, balance, more] of list.slice(0, ui.rows)) {
 		const about = KINDS[kind], name = dayName(t, now());
 		if (!point && name !== day) box.append(el("h3", "", day = name));
 		const row = el("div", "hist-event"), said = el("span", "hist-said", text || about.name), end = el("span", "hist-end");
+		row.classList.toggle("ship", Boolean(more));
+		if (detailOf(kind, more)) said.append(el("small", "", detailOf(kind, more)));
 		if (kind === "balance") {
 			if (balance != null) end.append(el("small", "", Math.round(balance).toLocaleString()));
 			end.append(el("b", value > 0 ? "good" : "", money(value)));
 		} else if (text || about.note) {
-			end.textContent = about.note || about.name;
+			end.textContent = noteOf(kind, more);
 			if (about.color) end.style.color = about.color;
 		}
 		row.append(el("time", "", clock(t)), icon(about.icon, about.color), said, end);
@@ -268,9 +296,15 @@ async function remove(session) {
 }
 
 function save() {
-	const link = el("a"), session = ui.mode === "sessions" && picked(), day = new Date((session ? session.began : now()) * 1000);
-	link.href = URL.createObjectURL(new Blob([csvOf(shownEvents())], { type: "text/csv" }));
-	link.download = `Starboard ${session ? "session" : "history"} ${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}.csv`;
+	if (ui.mode === "blueprints") return saveAs(exportBlueprints(), "blueprints", new Date());
+	const session = ui.mode === "sessions" && picked(), day = new Date((session ? session.began : now()) * 1000);
+	saveAs(csvOf(shownEvents()), session ? "session" : "history", day);
+}
+
+function saveAs(csv, what, day) {
+	const link = el("a");
+	link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+	link.download = `Starboard ${what} ${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}.csv`;
 	link.click();
 	setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
@@ -291,5 +325,5 @@ export function initHistory() {
 		width = body.clientWidth;
 		for (const box of body.querySelectorAll(".hist-chart")) box.draw();
 	}).observe(body);
-	return () => { ui.open = false; if (data) draw(); load(); };
+	return () => { ui.open = false; draw(); load(); };
 }

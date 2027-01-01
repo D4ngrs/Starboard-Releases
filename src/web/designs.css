@@ -108,3 +108,8 @@ html[data-design="holo"] .editing .canvas-wrap { transform: none !important; }
 [data-design="holo"] .widget .game-icon .sc-ic { filter: drop-shadow(0 0 5px var(--c)); }
 [data-design="holo"] .taps { right: 20px; }
 @media (prefers-reduced-motion: reduce) { html[data-design="holo"] .canvas-wrap { transform: none !important; } }
+
+/* History, Blueprints: the bar with the headings. Glass blurs what is below it, and so does the hologram. */
+[data-design="clean"] .hist-event.print.hist-heads { border-radius: 6px; background: var(--glass-solid); box-shadow: none; backdrop-filter: none; } [data-design="clean"] .hist-heads button { border-radius: 4px; }
+[data-design="terminal"] .hist-event.print.hist-heads { border-radius: 0; background: var(--glass-solid); backdrop-filter: none; }
+[data-design="holo"] .hist-event.print.hist-heads, [data-design="holo"] .hist-heads button { border-radius: 0; }

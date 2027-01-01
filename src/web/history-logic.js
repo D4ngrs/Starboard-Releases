@@ -1,12 +1,17 @@
 // The History page's counting, words and drawing (history.js shows them). Pure: tests/js/history.test.mjs.
-// Events come from GET /api/history/page as [t, kind, value, text, new balance], oldest first.
+// Events come from GET /api/history/page as [t, kind, value, text, new balance, about], oldest first.
 import { scaleOf } from "./graph.js";
 
 const DAY_S = 86400;
 /** group: what the filter calls it; icon: the game's; name: what it says without a text of its own; note: at its end. */
 export const KINDS = {
 	kill: { group: "kills", icon: "guns", name: "Ship destroyed", note: "Ship kill" },
+	kill_likely: { group: "kills", icon: "guns", name: "Ship destroyed", note: "Likely your kill" },
+	assist: { group: "kills", icon: "guns", name: "Ship destroyed", note: "Likely assist" },
+	ship_lost: { group: "losses", icon: "mode-scm", name: "Ship lost", note: "Lost", color: "var(--bad)" },
+	wreck: { group: "around", icon: "guns", name: "Ship destroyed", note: "Destroyed nearby", color: "var(--ink-subtle)" },
 	contract_done: { group: "contracts", icon: "contract", name: "Contract", note: "Completed" },
+	blueprint: { group: "blueprints", icon: "crafting", name: "Blueprint", note: "Blueprint received" },
 	contract_failed: { group: "contracts", icon: "contract", name: "Contract", note: "Failed", color: "var(--bad)" },
 	contract_left: { group: "contracts", icon: "contract", name: "Contract", note: "Abandoned" },
 	quantum: { group: "jumps", icon: "quantum-travel", name: "Quantum jump", note: "Quantum jump" },
@@ -19,7 +24,55 @@ export const KINDS = {
 	downed: { group: "health", icon: "health", name: "Downed" },
 	dead: { group: "health", icon: "health", name: "Dead", color: "var(--bad)" },
 };
-export const GROUPS = [["all", "All events"], ["kills", "Ship kills"], ["contracts", "Contracts"], ["jumps", "Quantum jumps"], ["money", "Balance"], ["flight", "Flight"], ["health", "Health"]];
+export const GROUPS = [["all", "All events"], ["kills", "Ship kills"], ["losses", "Ships lost"], ["around", "Destroyed nearby"], ["contracts", "Contracts"], ["blueprints", "Blueprints"], ["jumps", "Quantum jumps"], ["money", "Balance"], ["flight", "Flight"], ["health", "Health"]];
+const person = (name, party, nobody) => name ? name + (party ? " (party)" : "") : party ? "a party member" : nobody;
+/** What an event says at its end. about: of a destroyed ship, as far as the game's log tells: how, by, by_party, owner, owner_party. */
+export function noteOf(kind, about = {}) {
+	const { how } = about, by = person(about.by, about.by_party, ""), lost = kind === "ship_lost";
+	if (kind === "assist") return `Destroyed by ${by}, likely with your help`;
+	if (!lost && kind !== "wreck") return KINDS[kind].note || KINDS[kind].name;
+	if (how === "self") return lost ? "Your ship, self-destructed" : by ? `Likely destroyed by ${by}` : "Self-destructed";
+	const way = { player: ` by ${by || "a player"}`, npc: " by an NPC", npc_likely: ", likely by an NPC", owner: lost ? " by yourself" : " by its owner", crash: ` in a crash${by ? ` with ${by}` : ""}` }[how] || "";
+	return `${lost ? "Your ship, destroyed" : "Destroyed"}${way}`;
+}
+const NEAR_S = 60;
+/** A ship that someone of the party destroyed becomes a likely assist (kind "assist") if the player was firing just before,
+ * and no other enemy ship was destroyed around then: with several, nobody knows which one the player hit. */
+export function withAssists(events) {
+	const enemies = events.filter(([, kind, , , , about]) => ["kill", "kill_likely", "wreck"].includes(kind) && !(about && about.owner_party));
+	return events.map(event => {
+		const [t, kind, , , , about] = event;
+		const helped = kind === "wreck" && about && about.fired && about.by_party && !about.owner_party && ["player", "self"].includes(about.how)
+			&& !enemies.some(other => other !== event && Math.abs(other[0] - t) <= NEAR_S);
+		return helped ? [t, "assist", ...event.slice(2)] : event;
+	});
+}
+/** Blueprints stand under the contract that gave them (its about: { blueprints: [names] }); their own rows, marked `under`,
+ * then only show when asked for. One whose contract isn't among the events keeps its row. */
+export function withBlueprints(events) {
+	const under = new Map(), at = (t, ended) => Math.abs(t - ended) < 0.01;
+	const placed = events.map(event => {
+		const [, kind, , text, , about] = event;
+		const from = kind === "blueprint" && about && about.ended && events.find(([t, other]) => other === "contract_done" && at(t, about.ended));
+		if (!from) return event;
+		under.set(from, [...(under.get(from) || []), text]);
+		return [...event.slice(0, 5), { ...about, under: true }];
+	});
+	return placed.map(event => under.has(event) ? [...event.slice(0, 5), { ...event[5], blueprints: under.get(event) }] : event);
+}
+/** What the list draws: without the blueprints that stand under their contract, unless only blueprints are shown. */
+export const rowsOf = (events, group) => group === "blueprints" ? events : events.filter(([, kind, , , , about]) => !(kind === "blueprint" && about && about.under));
+
+/** The small words behind an event's name. */
+export function detailOf(kind, about) {
+	if (!about) return "";
+	if (kind === "blueprint") return about.contract ? `Contract: ${about.contract}` : "";
+	if (about.blueprints) return `${about.blueprints.length > 1 ? "Blueprints" : "Blueprint"}: ${about.blueprints.join(", ")}`;
+	return ownerOf(about) && `Owner: ${ownerOf(about)}`;
+}
+
+/** Whose ship it was, if it was a player's and the log tells. */
+export const ownerOf = (about = {}) => person(about.owner, about.owner_party, "");
 export const PERIODS = [["7", "Last 7 days"], ["30", "Last 30 days"], ["365", "Last 12 months"], ["0", "Everything saved"]];
 export const ofGroup = (events, group) => events.filter(([, kind]) => KINDS[kind] && (group === "all" || KINDS[kind].group === group));
 
@@ -35,7 +88,7 @@ export const eventsOf = (session, events) => events.filter(([t]) => t >= session
 
 export function countsOf(events) {
 	const count = kind => events.filter(event => event[1] === kind).length;
-	return { kills: count("kill"), contracts: count("contract_done"), jumps: count("quantum"), money: events.reduce((sum, [, kind, value]) => sum + (kind === "balance" ? value : 0), 0) };
+	return { kills: count("kill"), assists: count("assist"), lost: count("ship_lost"), contracts: count("contract_done"), blueprints: count("blueprint"), jumps: count("quantum"), money: events.reduce((sum, [, kind, value]) => sum + (kind === "balance" ? value : 0), 0) };
 }
 
 /** The ships flown, in order. */
@@ -153,11 +206,15 @@ export function barChart({ width, height, bars, weekly, now }) {
 		}).join("") + "</svg>";
 }
 
+const separator = () => (1.5).toLocaleString().includes(",") ? ";" : ",";
+const two = value => String(value).padStart(2, "0");
+export const timeCell = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
+const csvCell = value => { const text = value == null ? "" : String(value); return /[",;\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text; };
+/** Rows as a table for a spreadsheet. */
+export const ownTable = (rows, comma = separator()) => "\ufeff" + rows.map(row => row.map(csvCell).join(comma)).join("\r\n") + "\r\n";
+
 /** The shown events as a table for a spreadsheet, newest first. Where the comma is the decimal sign, spreadsheets expect semicolons. */
-export function csvOf(events, comma = (1.5).toLocaleString().includes(",") ? ";" : ",") {
-	const two = value => String(value).padStart(2, "0");
-	const time = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
-	const cell = value => { const text = value == null ? "" : String(value); return /[",;\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text; };
-	const rows = events.toReversed().map(([t, kind, value, text, balance]) => [time(t), kind === "balance" ? "Balance" : KINDS[kind].note || KINDS[kind].name, text, kind === "balance" ? value : null, balance]);
-	return "\ufeff" + [["Time", "Event", "Name", "Change (aUEC)", "New balance (aUEC)"], ...rows].map(row => row.map(cell).join(comma)).join("\r\n") + "\r\n";
+export function csvOf(events, comma) {
+	const rows = events.toReversed().map(([t, kind, value, text, balance, about]) => [timeCell(t), kind === "balance" ? "Balance" : noteOf(kind, about), text, ownerOf(about), kind === "balance" ? value : null, balance]);
+	return ownTable([["Time", "Event", "Name", "Owner", "Change (aUEC)", "New balance (aUEC)"], ...rows], comma);
 }

@@ -28,7 +28,7 @@ All pictures show the app itself with its built-in demo playing. The game icons 
 - Shows live information about you and your ship from the game's official telemetry interface, in four designs and nine colour themes.
 - Lets you arrange the info pages yourself, and combine several tiles into one.
 - Has a map of Stanton, Pyro and Nyx with the last place the game named.
-- Keeps a history of your play sessions on your PC, with graphs, kills, contracts, jumps and money.
+- Keeps a history of your play sessions on your PC, with graphs, kills, contracts, jumps and money, and a list of the blueprints you received.
 - Gives you button pages, on your PC or on a phone or tablet in your home network. Every action is one you press yourself.
 - Fills a touchscreen such as the Corsair Xeneon Edge with your buttons, your info tiles, or both side by side.
 - Shows an overlay over the game that you arrange yourself. It starts and closes with the game.
@@ -49,9 +49,10 @@ All pictures show the app itself with its built-in demo playing. The game icons 
 ## What Starboard reads
 - **The game's telemetry:** the game's official interface for tools like this one. Your telemetry passphrase is stored in Starboard's settings on your PC.
 - **Your screen:** when the features that need it are on, Starboard looks at the game's picture on your screen for the mining scan, the VTOL symbol and an open mobiGlas. These looks aren't saved. A picture is only saved when you take one yourself, for setting up the overlay or the scan areas.
-- **Your play sessions:** Starboard saves flight values (speed, height, climb, heading, G) and events such as take-off, landing, quantum travel, ship kills, contracts and balance changes on your PC, for graphs and lists. Player names are not saved. The History section shows them and can delete single sessions. You can switch this off, limit its size or delete everything in Settings, History.
+- **Your play sessions:** Starboard saves flight values (speed, height, climb, heading, G) and events such as take-off, landing, quantum travel, ships destroyed, contracts and balance changes on your PC, for graphs and lists. Names of other players are only saved for destroyed ships: whose ship it was, and who destroyed it. The History section shows them and can delete single sessions. You can switch this off, limit its size or delete everything in Settings, History.
+- **Your blueprints:** Starboard reads which blueprints you received from the game's logs and keeps the list on your PC (blueprints.json, with a backup copy), also when you delete the history or reinstall the game.
 - **Where you were:** for the map, Starboard keeps the last places the game named on your PC.
-- **The game's log:** the first line of `Game.log` and of its older copies, to know how long you have played. While you play, also the new lines of `Game.log`, for your ship kills and your contracts. Names of other players in it are not used, and a bounty is only saved as "Bounty".
+- **The game's log:** the first line of `Game.log` and of its older copies, to know how long you have played. While you play, also the new lines of `Game.log`, for the ships destroyed by you and near you, your own ship losses and your contracts. After a start, Starboard also looks through the older copies of the last two weeks for destroyed ships in your saved sessions. A bounty is only saved as "Bounty".
 - **The game's files:** icons, the HUD font, a few visor graphics and the places for the map are copied from your own installation during setup.
 - **Key presses:** while the overlay runs, Windows reports key presses to it, for its own keys (F9 and F10, you can change them in Settings), the camera key and the AFK timer. They are not stored or sent.
 

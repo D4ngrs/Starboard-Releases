@@ -172,3 +172,15 @@ def test_practice_pages():
 def test_help():
 	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "help.test.mjs")], capture_output=True, text=True, encoding="utf-8")
 	assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_qr_code():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "qr.test.mjs")], capture_output=True, text=True)
+	assert result.returncode == 0, result.stderr + result.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_blueprints():
+	result = subprocess.run(["node", str(ROOT / "tests" / "js" / "blueprints.test.mjs")], capture_output=True, text=True, encoding="utf-8")
+	assert result.returncode == 0, result.stderr

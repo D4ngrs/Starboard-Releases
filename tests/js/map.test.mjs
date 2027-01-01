@@ -48,6 +48,10 @@ assert.ok(!/NaN|undefined|null/.test(draw() + draw({ where: null }) + draw({ whe
 assert.ok(draw().includes('class="map-you"') && draw({ where: at("everus-harbor", { here: false }) }).includes('class="map-you old"'));
 const jumping = draw({ where: at("everus-harbor", { jump: jump() }) });
 assert.ok(jumping.includes("map-done") && jumping.includes("map-now") && jumping.includes("map-target") && !jumping.includes("map-you"));
+// A jump to somewhere that isn't on the map: the last known place stays marked and named.
+const offMap = at("everus-harbor", { here: false, jump: jump({ to: null, name: "QV Breaker Station BRK-320", on: false }) });
+assert.ok(draw({ where: offMap }).includes('class="map-you old"') && !draw({ where: offMap }).includes("map-target"));
+assert.deepEqual(whereText(offMap, book, 0), { title: "On the way to QV Breaker Station BRK-320", note: `Jump ended early, ${distance(10 * G)} left. Last at Everus Harbor` });
 assert.ok(!draw({ system: "pyro" }).includes("map-you") && draw({ system: "pyro" }).includes('data-id="bloom"'));  // you aren't there
 assert.ok(!draw({ options: { ...OPTIONS, orbits: false } }).includes("map-orbit") && !draw({ options: { ...OPTIONS, gateways: false } }).includes("gateway"));
 const route = [["hurston", "port-tressler", "lorville"], ["bloom", "bloom"]];

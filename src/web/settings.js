@@ -4,10 +4,11 @@ import { keyRows } from "./keys.js";
 import { DESIGNS, THEMES, applyDesign, applyTheme, currentDesign, currentTheme } from "./look.js";
 import { openLookWindow } from "./look-window.js";
 import { ask } from "./popup.js";
+import { qrSvg } from "./qr.js";
 import { openScanAreas } from "./scan-areas.js";
 import { guideAgain } from "./touch-guide.js";
 import { touchControls } from "./touch-screen.js";
-import { fillFirewall, initSetup, refreshSetup } from "./setup.js";
+import { fillFirewall, initSetup, refreshSetup, restartButton } from "./setup.js";
 
 const $ = id => document.getElementById(id);
 let socketUp = false;
@@ -231,7 +232,7 @@ function build() {
 	wipe.type = "button";
 	wipe.id = "settings_history_delete";
 	wipe.addEventListener("click", async () => {
-		if (!await ask("Delete your history?", "Everything saved from your play sessions is deleted. This can't be undone.", "Delete", { danger: true })) return;
+		if (!await ask("Delete your history?", "Everything saved from your play sessions is deleted. This can't be undone. Your blueprint list stays.", "Delete", { danger: true })) return;
 		try {
 			showHistory(await api("/api/history", { method: "DELETE" }));
 		} catch (error) {
@@ -239,7 +240,7 @@ function build() {
 		}
 	});
 	right.appendChild(named("settings_history", section("History", saved,
-		field("Save play sessions", toggle("history"), "Flight values and events, for graphs and lists. They stay on this PC, without player names."),
+		field("Save play sessions", toggle("history"), "Flight values and events, for graphs and lists. They stay on this PC. Names of other players are only saved for destroyed ships."),
 		field("Use at most (MB)", number("history_limit_mb", 50, 5000), "When it's full, the oldest flight values are deleted. Events stay."),
 		field("Delete all saved sessions", wipe),
 	)));
@@ -281,15 +282,18 @@ function build() {
 
 	const lanState = el("p", "setting-status", "");
 	lanState.id = "settings_lan_state";
+	const lanCode = el("div", "lan-code");
+	lanCode.id = "settings_lan_code";
+	lanCode.hidden = true;
 	const lanLink = el("div", "setting-inline");
 	lanLink.id = "settings_lan_link";
 	const lanBox = el("div", "setting setting-block");
 	const lanWall = el("div", "setting-inline");
 	lanWall.id = "settings_lan_firewall";
 	lanWall.hidden = true;
-	lanBox.append(lanState, lanLink, lanWall);
+	lanBox.append(lanState, lanCode, lanLink, lanWall);
 	right.appendChild(named("settings_lan", section("Tablet and phone",
-		field("Access from tablet/phone", toggle("lan_enabled"), "Takes effect after the server restarts"),
+		field("Access from tablet/phone", toggle("lan_enabled"), "Only devices in your home network can connect"),
 		lanBox,
 		field("Phone layout below (px)", number("phone_max_width", 360, 1200), "Screens narrower than this use the phone arrangement"),
 	)));
@@ -339,6 +343,19 @@ async function applyTouch() {
 	try {
 		fillTouch(await touchControls().apply());
 	} catch (error) { /* an older app around this page */ }
+}
+
+/** The link as a QR code, on the PC only: a device that shows this page has the link already. */
+function fillLanCode() {
+	const box = $("settings_lan_code"), here = ["127.0.0.1", "localhost"].includes(location.hostname);
+	const drawing = here && settings.lan_active && settings.lan_url && !settings.lan_url.includes("//127.") ? qrSvg(settings.lan_url) : "";
+	box.hidden = !drawing;
+	box.innerHTML = drawing;
+	if (!drawing) return;
+	const text = el("div", "lan-code-text");
+	text.append(el("p", "setting-label", "Scan this code with the camera of your phone or tablet"),
+		el("p", "setting-note", "The device has to be in the same home network as this PC. Only show the code to people who may use your Starboard."));
+	box.append(text);
 }
 
 function fillLanLink() {
@@ -399,7 +416,11 @@ export function fill() {
 	}
 	let lan = settings.lan_active ? "On now" : "Off now";
 	if (settings.lan_env) lan += " · turned on by SC_LAN_ENABLED";
-	$("settings_lan_state").textContent = lan;
+	const waiting = !settings.lan_env && Boolean(settings.lan_enabled) !== Boolean(settings.lan_active);
+	if (waiting) lan = settings.lan_enabled ? "Restart Starboard to turn it on" : "Stays on until Starboard restarts";
+	const again = waiting && restartButton();
+	$("settings_lan_state").replaceChildren(lan, ...(again ? [again] : []));
+	fillLanCode();
 	fillLanLink();
 	fillFirewall();
 	applyTouch();

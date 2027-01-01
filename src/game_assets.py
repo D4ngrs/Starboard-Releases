@@ -78,6 +78,7 @@ ICONS = {
 	"scanning": "General\\CommonIcons\\scanning.svg",
 	"mining": "General\\CommonIcons\\icon_common_mining.svg",
 	"salvage": "General\\CommonIcons\\icon_common_salvage.svg",
+	"crafting": "General\\CommonIcons\\icon_common_crafting.svg",
 	"guns": "General\\CommonIcons\\guns.svg",
 	"flight": "General\\CommonIcons\\flight.svg",
 	"turret": "General\\CommonIcons\\icon_common_turret.svg",
@@ -91,6 +92,14 @@ ICONS = {
 	"gimbal-free": "General\\CommonIcons\\icon_hullscraping_gimbal_free.svg",
 	"firemode-burst": "General\\CommonIcons\\icon_weapon_firemode_burst.svg",
 	"exit": "General\\MarkerIcons\\ui_icon_entrance_exit.svg",
+	"salvage-tool": "General\\CommonIcons\\icon_hullscraping_tools_salvage.svg",
+	"salvage-efficiency": "General\\CommonIcons\\icon_hullscraping_efficiency.svg",
+	"salvage-cutter": "General\\CommonIcons\\icon_hullscraping_tools_cutter.svg",
+	"salvage-fracture": "General\\CommonIcons\\icon_mining_fracturecharge.svg",
+	"salvage-disintegrate": "General\\CommonIcons\\icon_common_mining_fracture_progress.svg",
+	"tractor-pull": "General\\CommonIcons\\icon_common_tractor_pull.svg",
+	"tractor-push": "General\\CommonIcons\\icon_common_tractor_push.svg",
+	"tractor-rotate": "General\\CommonIcons\\icon_common_tractor_rotate.svg",
 }
 for part in ("Head", "Torso", "Left_Arm", "Right_Arm", "Left_Leg", "Right_Leg"):
 	ICONS[f"body-fill-{part.lower().replace('_', '-')}"] = f"Visor\\Status\\BodyFill_{part}.svg"
@@ -171,6 +180,50 @@ def gear_variants(out):
 	(out / "landing-gear-up.svg").write_text(svg.replace(arrow.group(0), f'<g transform="translate(0 {flip:g}) scale(1 -1)">{arrow.group(0)}</g>'), encoding="utf-8")
 
 
+# The arrows of the game's beam spacing symbol (icon_hullscraping_converging_horizontal.svg): 4.6 wide, 7 high, middle at 0,0.
+ARROW_LEFT, ARROW_RIGHT = "M2.3,-2.4L-0.1,0l2.4,2.4l-1.1,1.1L-2.3,0l3.5,-3.5z", "M-2.3,-2.4L0.1,0l-2.4,2.4l1.1,1.1L2.3,0l-3.5,-3.5z"
+
+
+def salvage_variants(out):
+	"""Symbols the game has no file for: a salvage head and its modifier with an arrow to the left or right, and the
+	beams moving together or apart."""
+	def write(name, box, body):
+		(out / f"{name}.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{box}">{body}</svg>', encoding="utf-8")
+
+	def arrow(shape, x, size):
+		return f'<path transform="translate({x} 20) scale({size})" d="{shape}"/>'
+
+	line = '<path d="M19.4,8h1.2v24h-1.2z"/>'
+	write("beam-closer", "4 4 32 32", line + arrow(ARROW_RIGHT, 11, 1.7) + arrow(ARROW_LEFT, 29, 1.7))
+	write("beam-wider", "4 4 32 32", line + arrow(ARROW_LEFT, 11, 1.7) + arrow(ARROW_RIGHT, 29, 1.7))
+	for name in ("salvage-tool", "salvage-efficiency"):
+		icon = out / f"{name}.svg"
+		drawing = re.search(r"<svg[^>]*>(.*)</svg>", icon.read_text(encoding="utf-8"), re.S) if icon.exists() else None
+		if drawing:
+			write(f"{name}-left", "-12 -6 52 52", drawing.group(1) + arrow(ARROW_LEFT, -6, 1.9))
+			write(f"{name}-right", "0 -6 52 52", drawing.group(1) + arrow(ARROW_RIGHT, 46, 1.9))
+
+
+def icons_to_add(out):
+	"""The icons that an older version didn't copy yet, once the first copy was made."""
+	return [short for short in ICONS if not (out / f"{short}.svg").exists()] if (out / "hud-font.json").is_file() else []
+
+
+def add_icons(p4k, out):
+	"""Copy only the icons that aren't there yet. Returns the ones added."""
+	added = []
+	with open(p4k, "rb") as handle:
+		entries = central_directory(handle)
+		for short in icons_to_add(out):
+			entry = entries.get((V + ICONS[short]).lower())
+			if entry:
+				(out / f"{short}.svg").write_bytes(read_entry(handle, *entry))
+				added.append(short)
+	if added:
+		salvage_variants(out)
+	return added
+
+
 def fit_mobiglas(out):
 	"""The game's mobiGlas icon is a small drawing in the corner of a huge frame: frame just the drawing. Also run at every
 	start, for icons that were extracted before this."""
@@ -239,6 +292,7 @@ def extract(p4k, out, progress=None):
 				progress(done, total)
 		missing += visor_parts(handle, entries, out)
 	gear_variants(out)
+	salvage_variants(out)
 	fit_mobiglas(out)
 	if progress:
 		progress(total, total)

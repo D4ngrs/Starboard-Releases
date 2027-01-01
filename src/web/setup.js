@@ -49,6 +49,11 @@ function restart(which) {
 	return app.restart(which);
 }
 
+/** "Restart now" for a setting that needs it, or null where this page can't restart Starboard (a phone, a browser). */
+export function restartButton() {
+	return app && app.restart ? button("Restart now", "", () => restart("server")) : null;
+}
+
 // Stop while it runs, Start while it doesn't. Without the server this page stays, but shows nothing new.
 function startOrStop(which) {
 	if (isOff(which)) {

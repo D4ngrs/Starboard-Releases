@@ -17,11 +17,12 @@ const desk = tourSteps(false), phone = tourSteps(true);
 assert.deepEqual([...new Set(desk.map(step => step.view))], ["home", "info", "overlay", "map", "history", "settings", "help"]);
 assert.ok(phone.length < desk.length && !phone.some(step => step.targets.includes("#edit_start")));
 assert.deepEqual(desk.filter(step => step.tryIt).map(step => step.targets), [["#settings_look"]]);  // nothing else can be pressed
-// The short tour after an update with big changes: the touchscreen first; edit mode only on Info
+// The short tour after an update with big changes; edit mode only on Info
 const news = newsSteps(false);
-assert.deepEqual(news.slice(1, -1).map(step => step.title), ["The Help page", "Touchscreen window"]);
-assert.deepEqual(newsSteps(true).map(step => step.view), ["home", "help", "help"]);
+assert.deepEqual(news.slice(1, -1).map(step => step.title), ["Destroyed ships", "Blueprints", "Salvage page", "Tablet and phone"]);
+assert.deepEqual(newsSteps(true).map(step => step.view), ["home", "history", "history", "buttons", "help"]);
 assert.ok([...desk, ...news].every(step => !step.edit || step.view === "info" && step.desktop));
+for (const steps of [desk, phone]) assert.deepEqual(steps.filter(step => step.open).map(step => step.title), ["History", "Blueprints"]);
 for (const steps of [desk, phone]) assert.ok(steps.some(step => step.targets.includes("#settings_keys")));
 assert.ok(desk.some(step => step.title === "Custom tiles"));
 assert.deepEqual(newFirst(["speed", ...NEW_TILES.info, "fuel"], "info"), [...NEW_TILES.info, "speed", "fuel"]);

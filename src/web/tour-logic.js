@@ -1,7 +1,7 @@
 // The tour's steps and geometry, pure (tests/js/look.test.mjs); shown by tour.js.
 
 /** The last version with big changes. Raise it with the next one and rewrite newsSteps(): after the update the short tour opens once. */
-export const NEWS = "0.7";
+export const NEWS = "0.8";
 /** Its new tiles: first in their lists, marked "New". */
 export const NEW_TILES = { info: [], overlay: [] };
 /** The tiles' ids with the new ones first. */
@@ -17,8 +17,11 @@ const CUSTOM = { view: "info", edit: true, art: "combine", targets: ["#library .
 	text: "You can combine several tiles into one, for example food and water. In edit mode, drag a tile onto another one and drop it on “Combine”. You can also add an empty “Custom tile” and drag tiles into it." };
 const MAP = { view: "map", targets: ["#view_map"], title: "Map",
 	text: "The map shows the star systems and the last place you visited. Choose a planet to see its landing zone, stations and moons." };
-const HISTORY = { view: "history", targets: ["#view_history"], title: "History",
-	text: "Starboard remembers your play sessions, including contracts, kills, quantum jumps and money. All of this stays on your PC. The sessions you see right now are only examples." };
+const HISTORY = { view: "history", open: "[data-mode=sessions]", targets: ["#view_history"], title: "History",
+	text: "Starboard remembers your play sessions, including contracts, kills, lost ships, quantum jumps and money. All of this stays on your PC. The sessions you see right now are only examples." };
+
+const blueprints = phone => ({ view: "history", open: "[data-mode=blueprints]", targets: ["#view_history"], title: "Blueprints",
+	text: `This list shows the blueprints you've received and which contract they came from. ${phone ? "You can choose a group at the top" : "You can choose a group on the left, or click a heading to sort the list"}. If a wipe ever takes your blueprints, you can tell Starboard here.` });
 
 const KEYS = { view: "settings", targets: ["#settings_keys"], title: "Choose your keys",
 	text: "Here you can choose which keys hide and edit the overlay. The overlay also hides when you switch to third person. If you changed the camera key in your game, enter it here too." };
@@ -29,13 +32,16 @@ const forDevice = (steps, phone) => steps.filter(step => !phone || !step.desktop
 export function newsSteps(phone) {
 	return forDevice([
 		{ view: "home", targets: phone ? ["#sidebar"] : ["#nav_open", ".view-steps"], title: `New in Starboard ${NEWS}`,
-			text: "This update makes Starboard easier to use. Here's a quick look at the most important changes." },
-		{ view: "help", targets: ["#help_connection"], title: "The Help page",
-			text: `If something doesn't work, look here first. Starboard checks the connection to your game and has answers to common problems. You'll find this page ${phone ? "in Settings" : "in the menu"}.` },
-		{ view: "settings", targets: ["#settings_touch"], desktop: true, title: "Touchscreen window",
-			text: "If you use a second touchscreen, it now explains itself with a short guide. It also has an “Edit” button that opens the page on your PC, so you can change it with the mouse." },
-		{ view: "help", targets: ["#help_tour"], title: "The new tour",
-			text: "You can now try everything yourself on a copy of your pages. Nothing is saved or sent to your game. You can start the tour here at any time. Fly safe!" },
+			text: "Starboard now remembers more of what happens while you play. Here's a quick look at the most important changes." },
+		{ view: "history", open: "[data-mode=all]", targets: [phone ? "#view_history .hist-events" : "#view_history"], title: "Destroyed ships",
+			text: "The history now also shows ships you lost and ships that were destroyed near you. If the game says who did it, you can see that too. The entries you see right now are only examples." },
+		blueprints(phone),
+		{ view: "buttons", targets: phone ? ["#page_select"] : ["#page_tabs [data-page=salvage]"], title: "Salvage page",
+			text: "There's a new button page for salvaging. If “Follow game” is on, it opens by itself when you switch to salvage mode." },
+		{ view: "settings", targets: ["#settings_lan"], desktop: true, title: "Tablet and phone",
+			text: "It's now easier to use Starboard on a tablet or phone. When access is turned on, a QR code appears here. Scan it with the camera of your device." },
+		{ view: "help", targets: ["#help_tour"], title: "That's it",
+			text: "If you want to see everything Starboard can do, you can start the full tour here at any time. Fly safe!" },
 	], phone);
 }
 
@@ -82,7 +88,7 @@ export function practiceSteps(phone, { toggle = "" } = {}) {
 	return forDevice(steps, phone).map(step => ({ ...step, practice: true }));
 }
 
-/** The rest, only to look at. `keys`: the texts of the keys that hide and edit the overlay, "" without one. `targets`: the controls lit up together; `tryIt`: they can be used during the step. */
+/** The rest, only to look at. `keys`: the texts of the keys that hide and edit the overlay, "" without one. `targets`: the controls lit up together; `tryIt`: they can be used during the step; `open`: the part of the page the step is about, opened by its button. */
 export function tourSteps(phone, keys = { toggle: "F9", edit: "F10" }) {
 	const inGame = [keys.toggle && `${keys.toggle} hides the overlay`, keys.edit && `${keys.edit} edits it`].filter(Boolean).join(" and ");
 	const steps = [
@@ -93,13 +99,14 @@ export function tourSteps(phone, keys = { toggle: "F9", edit: "F10" }) {
 			text: "Here you choose what the overlay shows. Add tiles from the list below, drag them where you want them, and click one to change its settings." + (inGame ? ` In the game, ${inGame}.` : "") },
 		MAP,
 		HISTORY,
+		blueprints(phone),
 		{ view: "settings", targets: ["#settings_game"], title: "Game connection",
 			text: "If your game is running but Starboard doesn't connect, check your passphrase here." },
 		KEYS,
 		{ view: "settings", targets: ["#settings_look"], tryIt: true, title: "Design and colours",
 			text: "You can change how Starboard looks. Go ahead and try a few designs and colours." },
 		{ view: "settings", targets: ["#settings_lan"], desktop: true, title: "Tablet and phone",
-			text: "You can also use Starboard on a tablet or phone in your home network. Turn on access and restart Starboard, then open the link shown here on your device." },
+			text: "You can also use Starboard on a tablet or phone in your home network. Turn on access and restart Starboard. A QR code then appears here, and you scan it with the camera of your device." },
 		{ view: "help", targets: ["#help_tour"], title: "That's it",
 			text: "If you want to see the tour again, you can start it here. This page also helps you when something doesn't work. Fly safe!" },
 	];
@@ -119,7 +126,8 @@ export function firstLook(view, phone, { toggle = "", edit = "" } = {}) {
 			phone ? "Move it with one finger and zoom with two. Tap a planet to see its landing zone, stations and moons." : "Drag the map to move it and use the mouse wheel to zoom. Click a planet to see its landing zone, stations and moons.",
 		] },
 		history: { title: "The History page", text: [
-			"Starboard remembers your play sessions, including contracts, kills, quantum jumps and money. They appear here after you've played.",
+			"Starboard remembers your play sessions, including contracts, kills, lost ships, quantum jumps and money. They appear here after you've played.",
+			"Under “Blueprints” you find all the blueprints you've received.",
 			"All of this stays on your PC.",
 		] },
 	}[view] || null;

@@ -111,6 +111,12 @@ function showNext() {
 	end.hidden = index === steps.length - 1;
 }
 
+/** Switch the History page to the part a step is about; the end of the tour goes back to what was open before. */
+function openPart(selector) {
+	tour.part ||= document.querySelector("#view_history [data-mode][aria-pressed=true]");
+	document.querySelector(selector)?.click();
+}
+
 function hideStage(on) {
 	document.getElementById("ovt_stage")?.classList.toggle("tour-away", on);
 }
@@ -127,6 +133,7 @@ function go(index) {
 	if (!step.edit) editing(false);
 	showView(step.view);
 	if (step.edit) editing(true);
+	if (step.open) openPart(step.open);
 	if (!step.practice) explained(step.view);
 	if (B.editing) B.editHooks.deselect();  // the settings of the last step's tile would cover others
 	tour.live = null;
@@ -224,6 +231,7 @@ export function endTour() {
 	if (tour.practice) setPractice(false);  // ends its edit mode too
 	else editing(false);
 	const ended = tour;
+	ended.part?.click();
 	tour = null;
 	clearInterval(ended.timer);
 	removeEventListener("keydown", onKey, true);

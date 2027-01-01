@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import secrets
+import sqlite3
 import socket
 import subprocess
 import sys
@@ -34,12 +35,13 @@ from src.info_pages import DEFAULT_INFO_LAYOUTS, INFO_GRID, info_page_for, info_
 from src.overlay_pages import OVERLAY_PREFIX, OVERLAY_TILES, default_overlay_layout, overlay_page_list, page_of
 from src.button_states import STATE_SOURCES, action_icon, frame_states
 from src.info_payload import BalanceTracker, ContractTracker, DamageTracker, DrainTracker, VitalsTracker, gauge_fraction, info_payload
-from src.game_log import LogEvents, PlayTime, game_logs
+from src.game_log import earlier_events, game_logs, LogEvents, PlayTime
 from src.history import Recorder, Store
-from src import star_map
+from src.blueprints import Blueprints
+from src import item_types, star_map
 from src.activity import midnight
 from src.page_layouts import DEVICE_ENDINGS, TOUCH_SIZES, device_view, phone_layout, phone_view, save_tablet, tablet_layout, touch_layout
-from src.demo import Trackers, demo_afk, demo_frame, demo_history as fill_demo_history, demo_log, demo_scan
+from src.demo import Trackers, demo_afk, demo_blueprints, demo_frame, demo_history as fill_demo_history, demo_log, demo_scan
 from src.scanner import PAGES as SCAN_PAGES, PARTS as SCAN_PARTS, Scanner, scan_info, teach, try_out
 from src.seat_modes import SeatMode
 import src.config_store as config_store
@@ -63,6 +65,7 @@ app_token = ""
 afk_timer = AfkTimer(time.monotonic())
 scanner = Scanner()
 recorder = Recorder()  # the history; run() gives it its file
+blueprints = Blueprints()  # those received; run() gives it its file
 whereabouts = star_map.Whereabouts()  # the player on the star map; run() gives it its file
 screen_reading = {"scan": False, "vtol": False}  # the settings, read at the start and when they change
 vtol_unsent = False  # the ship flies, and the telemetry has no VTOL state
@@ -215,9 +218,52 @@ TRIGGER_MESSAGES = {
 }
 
 
+FILL_DAYS = 14
+
+
+async def fill_history(recorder, find):
+	"""Once after the start: destroyed ships and blueprints of the saved sessions that Starboard didn't note itself, from the game's older logs."""
+	try:
+		sessions = [(session["began"], session["ended"]) for session in recorder.store.sessions()]
+		found = await asyncio.to_thread(lambda: earlier_events(find(), log_events.since - FILL_DAYS * 86400, log_events.since, log_events.names, sessions))
+		added = await asyncio.to_thread(recorder.store.fill_events, found)
+	except (OSError, sqlite3.Error, AttributeError) as error:  # AttributeError: closed meanwhile
+		print(f"The older logs couldn't be read: {error}")
+		return
+	for at, kind, text in added:
+		recorder.activity.add(at, kind, text=text)
+	latest["activity"] = recorder.activity.news(time.time())
+
+
+item_kinds = {}  # what items are, from the game's texts (src/item_types.py)
+blueprint_reader = None  # the thread that reads both at the start
+
+
+def read_blueprints(find):
+	global item_kinds
+	try:
+		blueprints.catch_up(find())
+	except OSError as error:
+		print(f"The blueprints couldn't be read: {error}")
+	try:
+		item_kinds = item_types.refresh(game_file(), app_paths.assets_dir())
+	except Exception as error:  # the list then has no types
+		print(f"The item types couldn't be read: {type(error).__name__}: {error}")
+
+
+def with_type(blueprint):
+	return {**item_types.item_of(blueprint["name"], item_kinds), **blueprint}
+
+
 @asynccontextmanager
 async def lifespan(app):
+	global blueprint_reader
 	task = asyncio.create_task(stream_frames())
+	if blueprints.path:
+		blueprint_reader = threading.Thread(target=read_blueprints, args=(play_time.find,), daemon=True)
+		blueprint_reader.start()
+	if not mock_mode and recorder.store and recorder.on:
+		app.state.filling = asyncio.create_task(fill_history(recorder, play_time.find))
 	try:
 		yield
 	finally:
@@ -456,6 +502,20 @@ def in_turret(frame):
 	return frame.HasField("turret") or actor.crew_role == types_pb2.ACTOR_CREW_ROLE_GUNNER or actor.operator_mode == types_pb2.ACTOR_OPERATOR_MODE_TURRET
 
 
+fired_from = set()
+
+
+def note_firing(frame):
+	"""Weapons of a ship or a turret, not those carried on foot."""
+	turret = in_turret(frame)
+	if frame.HasField("force_feedback") and frame.force_feedback.gunfire > 0.01 and (turret or frame.HasField("weapons")):
+		recorder.firing(time.time())
+		seat = "turret" if turret else "ship"
+		if seat not in fired_from:
+			fired_from.add(seat)
+			print(f"Recoil comes from the {seat}'s weapons", flush=True)  # not known before for turrets
+
+
 def at_the_stick(frame):
 	"""Whether the player may see the flight HUD: turrets have another one, without the VTOL symbol. The seat's name or role
 	doesn't say who flies (some co-pilots do, as "crew"): the game sends flight data only to who controls the ship."""
@@ -604,7 +664,7 @@ def frame_payload(frame, demo=None):
 		"turret": in_turret(frame),
 		"seat_name": frame.actor.state.seat_name,
 		"states": states,
-		"page": page_for_player(locomotion, crew_role),
+		"page": page_for_player(locomotion, crew_role, operator_mode),
 		"info_page": info_page_for(locomotion, states.get("master_mode"), operator_mode, info["ship"]["type"]),
 		"frozen": latest["frozen"],
 		"info": info,
@@ -930,6 +990,46 @@ async def get_history_page(request: Request, since: float = 0):
 	return {**shown, "demo": bool(latest["demo"]), "status": await asyncio.to_thread(recorder.status)}
 
 
+@app.get("/api/blueprints")
+async def get_blueprints(request: Request):
+	"""For the History page's list. It stays when the history is deleted."""
+	require_api_token(request)
+	demo = bool(latest["demo"])
+	def listed():
+		return [with_type(one) for one in (demo_blueprints(history_store()) if demo else blueprints.everything())]
+	return {"blueprints": await asyncio.to_thread(listed), "reading": bool(not demo and blueprint_reader and blueprint_reader.is_alive()), "demo": demo,
+		"wipes": [] if demo else blueprints.told_wipes()}
+
+
+class WipeRequest(BaseModel):
+	at: float = Field(gt=0, lt=1e11, allow_inf_nan=False)
+
+
+async def change_wipes(request, change, *args):
+	require_api_token(request)
+	if latest["demo"]:
+		raise HTTPException(status_code=409, detail="The demo's blueprints are made up: there is nothing to change")
+	try:
+		return await asyncio.to_thread(change, *args)
+	except OSError as error:
+		print(f"The wipe couldn't be saved: {error}")
+		raise HTTPException(status_code=500, detail="This couldn't be saved")
+
+
+@app.post("/api/blueprints/wipes")
+async def add_blueprint_wipe(request: Request, body: WipeRequest):
+	"""The player says that the game took the blueprints received before `at`."""
+	await change_wipes(request, blueprints.wipe, body.at)
+	return {"ok": True}
+
+
+@app.delete("/api/blueprints/wipes/{key}")
+async def undo_blueprint_wipe(request: Request, key: int):
+	if not await change_wipes(request, blueprints.undo_wipe, key):
+		raise HTTPException(status_code=404, detail="This was already undone")
+	return {"ok": True}
+
+
 @app.get("/api/history/session/{key}")
 async def get_history_session(request: Request, key: int):
 	"""One session's flight values, for its graph."""
@@ -996,17 +1096,35 @@ def read_star_map(p4k):
 		star_map_job["running"] = False
 
 
+def add_new_icons(p4k):
+	"""The icons this version needs and an older one didn't copy from the game yet."""
+	try:
+		if game_assets.add_icons(p4k, app_paths.assets_dir()):
+			bump_overlay_version()  # open pages load again and show them
+	except Exception as error:  # the buttons show their names instead
+		print(f"No new icons: {type(error).__name__}: {error}")
+
+
+def game_file():
+	"""The game's Data.p4k, or None."""
+	p4k = config_store.load_config().get("game_p4k")
+	if not p4k or not Path(p4k).is_file():  # not stored when the icons came from an old folder
+		p4k = next((found["p4k"] for found in game_assets.find_installs()), None)
+	return p4k
+
+
 def star_map_at_start():
 	try:
 		game_assets.fit_mobiglas(app_paths.assets_dir())
 	except OSError as error:
 		print(f"mobiGlas icon left as it is: {error}")
-	if star_map.load(app_paths.assets_dir()):
+	map_there, new_icons = bool(star_map.load(app_paths.assets_dir())), game_assets.icons_to_add(app_paths.assets_dir())
+	if map_there and not new_icons:
 		return
-	p4k = config_store.load_config().get("game_p4k")
-	if not p4k or not Path(p4k).is_file():  # not stored when the icons came from an old folder
-		p4k = next((found["p4k"] for found in game_assets.find_installs()), None)
-	if p4k:
+	p4k = game_file()
+	if p4k and new_icons:
+		threading.Thread(target=add_new_icons, args=(p4k,), daemon=True).start()
+	if p4k and not map_there:
 		star_map_job["running"] = True
 		threading.Thread(target=read_star_map, args=(p4k,), daemon=True).start()
 
@@ -1653,7 +1771,11 @@ async def stream_frames():
 		latest["frozen"] = frozen
 		if mock_mode or play_time.looked:  # until then nobody knows which session goes on
 			if not mock_mode:
+				note_firing(frame)
 				recorder.happened(log_events.take(time.time()))
+				received = [log_events.blueprints.popleft() for _ in range(len(log_events.blueprints))]
+				if received:
+					blueprints.add(received)
 			recorder.frame(latest, time.time(), frame.actor.state.player_name if frame.HasField("actor") else "", play_time.found)
 			latest["graph"], latest["fps"] = recorder.recent.news(), recorder.fps.news()
 			latest["activity"] = recorder.activity.news(time.time())
@@ -1671,6 +1793,7 @@ def run(mock=False, port=8000):
 		recorder.open(app_paths.history_path(), config_store.setting(config_store.load_config(), "history_limit_mb"))
 		read_history_setting()
 		recorder.remember(time.time())
+		blueprints.open(app_paths.blueprints_path())
 		whereabouts.open(app_paths.last_place_path())
 		latest["map"] = whereabouts.news()
 		star_map_at_start()

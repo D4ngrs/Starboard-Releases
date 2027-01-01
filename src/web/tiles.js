@@ -446,11 +446,11 @@ export const TILES = {
 		return `<div class="g-box wide" data-grow="2"><div class="g-word" style="color:${!known ? "var(--ink-subtle)" : you.armistice ? COLORS.good : COLORS.warn}">${!known ? "" : you.armistice ? "Armistice zone" : "No armistice"}</div>
 			<div class="p-law">${pair("Jurisdiction", esc(you.jurisdiction || ""))}</div><div class="p-crime">${pair("CrimeStat", crime == null ? "" : crime, crime == null ? "" : CRIME_COLORS[Math.max(0, Math.min(5, crime))])}</div></div>`;
 	} },
-	// A tap opens the number pad (scan-entry.js).
+	// A tap opens a window to type the number (scan-entry.js); the empty tile says so.
 	scan: { label: "Scan signature", cols: 11, rows: 5, parts: [SYMBOL, VALUE, P("others", "Other matches"), P("text", "Name")], html: ({ scan }) => {
 		const { title, main, more } = scan ? scanText(scan) : { title: "", main: "", more: [] };
 		return `<div class="t-scan" data-scan-entry><span class="t-label">Scan signature</span><div class="t-row"><span class="p-icon">${icon("scanning", scan ? COLORS.accent : "var(--ink-subtle)", 30)}</span><div class="t-scan-body">
-			<div class="t-scan-main p-text"${main ? "" : ' style="color:var(--ink-subtle)"'}>${esc(main || (scan ? "Unknown" : "No scan"))}</div><div class="t-sub p-value">${title}</div><div class="t-sub p-others">${esc(more.join(" · "))}</div></div></div></div>`;
+			<div class="t-scan-main p-text"${main ? "" : ' style="color:var(--ink-subtle)"'}>${esc(main || (scan ? "Unknown" : "No scan"))}</div>${scan ? "" : `<div class="t-sub p-text t-scan-hint">Tap to enter a number</div>`}<div class="t-sub p-value">${title}</div><div class="t-sub p-others">${esc(more.join(" · "))}</div></div></div></div>`;
 	} },
 	rock: { label: "Rock", cols: 11, rows: 5, parts: [P("text", "Names")], html: ({ rock }) => {
 		if (!rock) return `<div class="t-row"><span class="p-icon">${icon("mining", "var(--ink-subtle)", 30)}</span><div class="t-scan-main" style="color:var(--ink-subtle)">No rock</div></div>`;

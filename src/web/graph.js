@@ -48,7 +48,7 @@ export const GRAPH_PARTS = [part("value", "Value now"), part("text", "Names and 
 /** Events shown as marks: their name and game icon. */
 export const EVENTS = {
 	ship: ["Boarded", "mode-scm"], ship_left: ["Left the ship", "exit"], take_off: ["Take-off", "landing-gear-up"], landed: ["Landed", "ship-landing"],
-	quantum: ["Quantum travel", "quantum-travel"], quantum_end: ["Quantum travel ended", "quantum"], kill: ["Ship destroyed", "guns"], contract_done: ["Contract completed", "contract"], contract_failed: ["Contract failed", "contract"],
+	quantum: ["Quantum travel", "quantum-travel"], quantum_end: ["Quantum travel ended", "quantum"], kill: ["Ship destroyed", "guns"], kill_likely: ["Likely your kill", "guns"], ship_lost: ["Ship lost", "mode-scm"], contract_done: ["Contract completed", "contract"], contract_failed: ["Contract failed", "contract"],
 	downed: ["Downed", "health"], dead: ["Dead", "health"],
 };
 
@@ -222,7 +222,7 @@ export function drawGraph({ width, height, data, options, show, hover = null, ic
 	// Marks: a line through all lanes; the icon only where there is room for one more.
 	let icons = "", free = -Infinity;
 	for (const [t, kind] of marks) {
-		const mx = x(t), bad = kind === "downed" || kind === "dead";
+		const mx = x(t), bad = ["downed", "dead", "ship_lost"].includes(kind);
 		drawn += upright(mx, `stroke="${bad ? "var(--bad)" : MUTED}" stroke-opacity=".4"`);
 		if (!top || mx - 7 < free) continue;
 		free = mx + 9;

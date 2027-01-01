@@ -14,6 +14,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 from src.activity import Activity
+from src.game_log import FILLED
 
 GAP_S = 30 * 60  # as in game_log.py: a crash or a restart within this time is still the same session
 VERSION = 1
@@ -34,6 +35,9 @@ class NewerFile(Exception):
 
 def ms(seconds):
 	return int(seconds * 1000)
+
+
+FIRED_S = 60  # firing this long before a ship's end may have to do with it
 
 
 class Store:
@@ -127,6 +131,26 @@ class Store:
 				self.db.execute("DELETE FROM sessions WHERE id = ?", (key,))
 		return (row[0] / 1000, row[1] / 1000) if row else None
 
+	def fill_events(self, found):
+		"""Add what the older logs tell about the saved sessions (game_log.earlier_events): ships and blueprints that are missing, and
+		names learned since. Returns the added ones. A deleted session stays deleted."""
+		added = []
+		with self.lock, self.db:
+			spans = self.db.execute("SELECT began, ended FROM sessions").fetchall()
+			marks = ", ".join("?" * len(FILLED))
+			for at, kind, text, about in found:
+				t, data = ms(at), json.dumps(about) if about else None
+				if not any(began <= t <= ended for began, ended in spans):
+					continue
+				same = self.db.execute(f"SELECT id, kind, data FROM events WHERE t BETWEEN ? AND ? AND text = ? COLLATE NOCASE AND kind IN ({marks})", (t - 1, t + 1, text, *FILLED)).fetchone()
+				if not same:
+					self.db.execute("INSERT INTO events (t, kind, text, data) VALUES (?, ?, ?, ?)", (t, kind, text, data))
+					added.append((at, kind, text))
+				elif about and (known := json.loads(same[2] or "{}")) != (data := {**about, **({"fired": True} if known.get("fired") else {})}):
+					data = json.dumps(data)
+					self.db.execute("UPDATE events SET data = ? WHERE id = ?", (data, same[0]))
+		return added
+
 	def _read(self, sql, values=()):
 		with self.lock:
 			return self.db.execute(sql, values).fetchall()
@@ -160,10 +184,11 @@ class Store:
 
 	def page(self, since=0):
 		"""For the History page: the sessions that ended after `since`, newest first, and everything that happened in them,
-		oldest first, as [t, kind, value, text, new balance]."""
+		oldest first, as [t, kind, value, text, new balance, about]; about: only for destroyed ships and blueprints (LogEvents)."""
 		sessions = [session for session in self.sessions() if session["ended"] >= since]
 		events = self.events(min(session["began"] for session in sessions)) if sessions else []
-		return {"sessions": sessions, "events": [[event["t"], event["kind"], event["value"], event["text"], (event["data"] or {}).get("balance")] for event in events]}
+		return {"sessions": sessions, "events": [
+			[event["t"], event["kind"], event["value"], event["text"], (event["data"] or {}).get("balance"), *([event["data"]] if event["kind"] in FILLED and event["data"] else [])] for event in events]}
 
 	def summary(self):
 		count, since = self._read("SELECT COUNT(*), MIN(began) FROM sessions")[0]
@@ -264,6 +289,7 @@ class Recorder:
 		self.samples, self.events = [], []
 		self.first = self.last = self.game = None
 		self.sampled = self.fps_at = 0.0
+		self.shots = deque(maxlen=400)  # when the player fired a ship's or a turret's weapons
 		self.player = self.balance = None
 		self.ship, self.landed = Settled(2), Settled(1)
 		self._forget()
@@ -335,10 +361,18 @@ class Recorder:
 		if self.keeping and (now - self.first / 1000 >= self.WRITE_S or now < self.first / 1000):
 			self._hand_over()
 
+	def firing(self, now):
+		"""The game sends the recoil of the player's weapons, in a ship or a turret."""
+		if not self.shots or not 0 <= now - self.shots[-1] < 0.25:
+			self.shots.append(now)
+
 	def happened(self, events):
-		"""What the game's log told (game_log.LogEvents): (t, kind, text)."""
-		for at, kind, text in events:
-			self._event(at, kind, text=text)
+		"""What the game's log told (game_log.LogEvents): (t, kind, text) and for destroyed ships and blueprints more about them."""
+		for at, kind, text, *about in events:
+			more = dict(about[0] or {}) if about else {}
+			if kind == "wreck" and any(at - FIRED_S <= shot <= at + 1 for shot in self.shots):
+				more["fired"] = True  # whether that makes it a likely assist: history-logic.js
+			self._event(at, kind, text=text, **more)
 			if self.keeping:  # written also when no frame comes any more
 				self.first, self.last = min(self.first or ms(at), ms(at)), max(self.last or 0, ms(at))
 

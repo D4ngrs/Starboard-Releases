@@ -38,7 +38,7 @@ export function whereText(where, { byId, anchor }, now) {
 	if (!where || !where.system) return { title: "Position not known yet", note: "It appears with the first place the game names" };
 	const { jump } = where, left = jump && jump.left != null ? `${distance(jump.left)} left` : "";
 	if (jump && jump.on) return { title: jump.name ? `To ${jump.name}` : "Quantum travel", note: [left, jump.eta_s != null ? countdown(jump.eta_s) : ""].filter(Boolean).join(" · ") };
-	if (jump) return { title: jump.name ? `On the way to ${jump.name}` : "Between two places", note: ["Jump ended early", left].filter(Boolean).join(", ") };
+	if (jump) return { title: jump.name ? `On the way to ${jump.name}` : "Between two places", note: ["Jump ended early", left].filter(Boolean).join(", ") + (!jump.to && byId.has(jump.from) ? `. Last at ${byId.get(jump.from).name}` : "") };
 	const place = byId.get(where.place), near = place && anchor(place.id), system = nameOf(where.system);
 	if (!place) return { title: system, note: "Place not known yet" };
 	if (!where.here) return { title: `Near ${near.name}`, note: `${place === near ? "Last known" : `Last at ${place.name},`} ${ago(now - where.since)}` };
@@ -108,14 +108,14 @@ export function mapSvg({ width, height, atlas: book, system, where, options, rou
 	const from = jump && spot(jump.from), to = jump && spot(jump.to), now = from && to ? from.map((value, i) => value + (to[i] - value) * jump.done) : null;
 	if (now) svg += `<path class="map-way" d="M${from.map(n).join(" ")}L${to.map(n).join(" ")}"/><path class="map-done" d="M${from.map(n).join(" ")}L${now.map(n).join(" ")}"/>`;
 	if (to) svg += ring(to, 13 * u, "map-target");
-	const home = mine && !jump && spot(mine.place);
-	if (home) svg += ring(home, 13 * u, `map-you${mine.here ? "" : " old"}`);
+	const last = mine && (jump ? !to && jump.from : mine.place), home = last && spot(last);  // a jump to a place that isn't on the map: where it began
+	if (home) svg += ring(home, 13 * u, `map-you${mine.here && !jump ? "" : " old"}`);
 	const chosen = selected && anchor(selected), dots = [];
 	for (const place of shown.toSorted((a, b) => (a.kind === "planet") - (b.kind === "planet"))) {  // planets on top
 		const [x, y] = at(place), round = place.kind === "planet", r = (round ? 7 : 4.5) * u, on = chosen === place;
 		const dot = round ? `<circle class="map-dot" cx="${n(x)}" cy="${n(y)}" r="${n(r)}"/>` : `<path class="map-dot ${place.kind}" d="M${n(x)} ${n(y - r * 1.25)}l${n(r * 1.25)} ${n(r * 1.25)} ${n(-r * 1.25)} ${n(r * 1.25)} ${n(-r * 1.25)} ${n(-r * 1.25)}z"/>`;
 		svg += buttons ? `<g class="map-place${on ? " on" : ""}" role="button" tabindex="0" data-id="${place.id}" aria-label="${esc(place.name)}"><circle cx="${n(x)}" cy="${n(y)}" r="18" fill="transparent"/>${dot}</g>` : dot;
-		const marked = home && place === anchor(mine.place) || to && place === anchor(jump.to);
+		const marked = home && place === anchor(last) || to && place === anchor(jump.to);
 		dots.push({ id: place.id, text: short(place.name), brief: !buttons && place.kind === "gateway" ? place.name.replace(/ Gateway$/, "") : null, x, y, r: marked ? 14 * u : r + 1, must: on, rank: on ? 0 : marked ? 1 : { planet: 2, city: 3, gateway: 4 }[place.kind] || 5 });
 	}
 	if (now) svg += ring(now, 5 * u, "map-now");

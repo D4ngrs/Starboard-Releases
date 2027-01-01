@@ -1,4 +1,4 @@
-"""The activity list: what the game's log tells, how it is counted, and that no player's name is kept."""
+"""The activity list: what the game's log tells, how it is counted, and whose names are kept."""
 import time
 from datetime import datetime, timezone
 
@@ -8,8 +8,8 @@ from fastapi.testclient import TestClient
 import src.server as server
 from src.activity import Activity, midnight
 from src.demo import ROUND_S, demo_log
-from src.game_log import LogEvents, contract_name, ship_name
-from src.history import Recorder
+from src.game_log import LogEvents, contract_name, destruction, earlier_events, ship_name
+from src.history import Recorder, Store
 
 T0 = datetime(2026, 12, 23, 12, tzinfo=timezone.utc).timestamp()
 ME, OTHER = "204000000001", "204000000002"
@@ -56,16 +56,83 @@ def add(log, *lines):
 
 def read(reader, now=T0):
 	reader.read(now)
-	found = [(at - T0, kind, text) for at, kind, text in reader.found]
+	found = [(at - T0, kind, text) for at, kind, text, _ in reader.found if kind != "wreck"]
 	reader.found.clear()
 	return found
 
 
 def test_own_kills_only_and_each_once(log):
 	reader = LogEvents(lambda: [log], T0)
-	add(log, login(), kill(5, 1), kill(6, 1), kill(7, 2, killer=OTHER), kill(8, 3, reason="Collision"), kill(9, 4, reason="SelfDestruct"), kill(10, 5, ship="VNCL_Glaive_PU_AI_VAN"))
+	add(log, login(), kill(5, 1), kill(6, 1), kill(7, 2, killer=OTHER), kill(8, 3, reason="Collision"), kill(10, 5, ship="VNCL_Glaive_PU_AI_VAN"))
 	assert read(reader) == [(5, "kill", "Gladius"), (10, "kill", "Glaive")]
 	assert read(reader) == []
+
+
+def test_what_became_of_a_ship_and_who_is_credited():
+	def told(owner, reason, killer=b"Someone", by=OTHER):
+		return destruction(ME.encode(), owner.encode(), reason, killer, by.encode())
+	npc, third = b"PU_Pilots-Human-Criminal-Pilot_Light_" + OTHER.encode(), "204000000003"
+	assert told("0", b"Combat", by=ME) == told(OTHER, b"ShipItemCritical", by=ME) == ("kill", None)
+	assert told(OTHER, b"SelfDestruct", by=ME) == ("kill_likely", "self")
+	assert [told(ME, b"Combat"), told(ME, b"Combat", npc), told(ME, b"Combat", b"AIModule_Unmanned_PU_SecurityNetwork_7", "7")] == [("ship_lost", "player"), ("ship_lost", "npc"), ("ship_lost", "npc")]
+	assert [told(ME, b"Combat", b"none", "1025590968092"), told(ME, b"Combat", b"AEGS_Gladius_1045", "1045"), told("0", b"Combat", b"none", "0")] == [("ship_lost", "npc_likely"), ("ship_lost", "shot"), ("wreck", "shot")]
+	assert [told(ME, b"Collision", by=ME), told(ME, b"SelfDestruct", by=ME), told(ME, b"Combat", b"none", "0")] == [("ship_lost", "crash"), ("ship_lost", "self"), ("ship_lost", "shot")]
+	assert [told(third, b"Combat"), told("0", b"Combat", npc), told(third, b"SelfDestruct"), told("0", b"Collision", by=ME), told("0", b"GameRules")] \
+		== [("wreck", "player"), ("wreck", "npc"), ("wreck", "self"), ("wreck", "crash"), ("wreck", None)]
+
+
+def destroyed(seconds, vehicle, owner, killer, name, reason="Combat", ship="ANVL_Gladiator"):
+	return line(seconds, "Vehicle Destroyed", f"Vehicle '{ship}_{vehicle}' [{vehicle}] class '{ship}' (owner player [{owner}], driver [0]) destroyed: reason [{reason}] level [0] -> [2] flags [4066] killer '{name}' [{killer}] authority [0]")
+
+
+def marker(seconds, player):
+	return line(seconds, "CPartyMarkerComponent RWES", f"Streamed in party marker id 1. TrackedEntityId: {player}")
+
+
+def test_whose_ship_and_who_destroyed_it(log):
+	friend, enemy = "204000000003", "204000000004"
+	add(log, login(), marker(2, friend), destroyed(5, 1, OTHER, enemy, "Enemy"), destroyed(6, 2, friend, enemy, "Enemy"), destroyed(7, 3, enemy, friend, "Friend", "SelfDestruct"),
+		destroyed(8, 4, ME, enemy, "Enemy"), destroyed(9, 5, friend, friend, "Friend"), destroyed(10, 6, ME, "7", "none"),
+		line(11, "CEntity::OnOwnerRemoved - unblock removal", f"Moving child id = {OTHER} name = Other to unblock removal of parent id = 77 name = AEGS_Gladius_77 into zone"))
+	reader = LogEvents(lambda: [log], T0)
+	reader.read(T0)
+	assert [about for *_, about in reader.found] == [{"how": "player", "by": "Enemy"}, {"how": "player", "owner_party": True, "by": "Enemy"}, {"how": "self", "owner": "Enemy", "by": "Friend", "by_party": True},
+		{"how": "player", "by": "Enemy"}, {"how": "owner", "owner": "Friend", "owner_party": True}, {"how": "npc_likely"}]
+	assert [text for text in reader.names.values()] == ["Enemy", "Friend", "Other"]
+
+
+def test_firing_is_noted_with_a_ship_destroyed_soon_after(tmp_path):
+	recorder = Recorder()
+	recorder.open(tmp_path / "history.db", 200)
+	for shot in (T0, T0 + 0.1, T0 + 2):
+		recorder.firing(shot)
+	assert len(recorder.shots) == 2
+	about = {"how": "self", "by": "Pal", "by_party": True}
+	recorder.happened([(T0 + 1, "wreck", "Arrow", about), (T0 + 62, "wreck", "Gladius", about), (T0 + 63, "wreck", "Sabre", about), (T0 + 3, "kill", "Titan", {})])
+	recorder.flush()
+	told = lambda: {event["text"]: (event["data"] or {}).get("fired") for event in recorder.store.events()}
+	assert told() == {"Arrow": True, "Gladius": True, "Sabre": None, "Titan": None}
+	recorder.store.fill_events([(T0 + 1, "wreck", "Arrow", {**about, "owner": "Foe"})])  # a name learned later keeps it
+	assert told()["Arrow"] and recorder.store.events()[0]["data"]["owner"] == "Foe"
+	recorder.close()
+
+
+def test_older_logs_fill_the_saved_sessions_once(log, tmp_path):
+	store = Store(tmp_path / "history.db")
+	store.write([], [(int((T0 + 5) * 1000), "kill", None, "gladiator", None)], int(T0 * 1000), int((T0 + 20) * 1000), T0)
+	(tmp_path / "logbackups").mkdir()
+	old = tmp_path / "logbackups" / "Game Build(1).log"
+	old.write_text(line(0, "Init", "Log started") + login() + destroyed(5, 1, OTHER, ME, "Me") + destroyed(8, 2, OTHER, "0", "none") + destroyed(30, 3, OTHER, "0", "none") + accept(9, MISSIONS[0], "Haul") + end(10, MISSIONS[0], "Complete"))
+	add(log, login(), line(12, "CEntity::OnOwnerRemoved - entity attachment", f"id = {OTHER} name = Other to"))
+	span = [(T0, T0 + 20)]
+	found = earlier_events([log, tmp_path / "logbackups" / ".." / "Game.log"], T0 - 9, T0 + 100, {}, span)  # the same folder twice
+	assert [(at - T0, kind) for at, kind, *_ in found] == [(5, "kill"), (8, "wreck"), (30, "wreck")]
+	assert store.fill_events(found) == [(T0 + 8, "wreck", "Gladiator")]  # 5: there already; 30: after the session
+	assert store.fill_events(found) == []
+	assert [event[5] for event in store.page()["events"]] == [{"owner": "Other"}, {"how": "shot", "owner": "Other"}]
+	assert earlier_events([log], T0 - 9, T0 + 6, {}, span)[-1][0] == T0 + 5
+	assert earlier_events([log], T0 - 9, T0 + 100, {}, [(T0 - 50, T0 - 40)]) == []
+	store.close()
 
 
 def test_contracts_in_any_language_and_each_once(log):
@@ -86,8 +153,8 @@ def test_a_bounty_never_names_its_target():
 
 
 def test_names_of_ships():
-	assert [ship_name(name) for name in ("AEGS_Vanguard_Sentinel_PU_AI_CRIM", "ANVL_Hornet_F7C", "VNCL_Stinger_AI_Super_Vandull", "CRUS_Starlifter_A2_Unmanned_Salvage", "Odd")] \
-		== ["Vanguard Sentinel", "Hornet F7C", "Stinger", "Starlifter A2", "Odd"]
+	assert [ship_name(name) for name in ("AEGS_Vanguard_Sentinel_PU_AI_CRIM", "ANVL_Hornet_F7C", "VNCL_Stinger_AI_Super_Vandull", "CRUS_Starlifter_A2_Unmanned_Salvage", "ORIG_m80", "Odd")] \
+		== ["Vanguard Sentinel", "Hornet F7C", "Stinger", "Starlifter A2", "M80", "Odd"]
 
 
 def test_special_characters_in_both_encodings(log):
@@ -127,7 +194,7 @@ def test_the_past_is_not_reported_and_the_log_stays_untouched(log):
 		if found:
 			break
 		time.sleep(0.01)
-	assert found == [(T0 + 50, "kill", "Gladius")]
+	assert found == [(T0 + 50, "kill", "Gladius", {})]
 	assert before == (log.read_bytes(), log.stat().st_mtime_ns)
 	assert LogEvents(lambda: [], T0).read(T0) is None
 

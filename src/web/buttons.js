@@ -21,7 +21,7 @@ const params = new URLSearchParams(location.search);
 const SURFACES = {
 	buttons: {
 		pagesUrl: "/api/button-pages", payloadKey: "page", prefix: "page:", followKey: "sc_page_follow", savedKey: "sc_page",
-		followTitle: "Switch pages with where you are (on foot, pilot, crew seat, turret)", editTitle: "Edit buttons",
+		followTitle: "Switch pages with where you are (on foot, pilot, crew seat, turret, salvage mode)", editTitle: "Edit buttons",
 	},
 	info: {
 		pagesUrl: "/api/info-pages", payloadKey: "info_page", prefix: "info:", followKey: "sc_info_follow", savedKey: "sc_info_page",
@@ -180,7 +180,10 @@ function iconImage(name, label) {
 	image.src = iconUrl(name);
 	image.alt = "";
 	image.draggable = false;
-	image.addEventListener("error", () => image.replaceWith(document.createTextNode(label)));  // icon pack missing: show the label
+	image.addEventListener("error", () => {  // icon pack missing: show the label, on a plain button
+		image.closest(".widget")?.classList.remove("has-icon");
+		image.replaceWith(document.createTextNode(label));
+	});
 	return image;
 }
 
@@ -534,6 +537,7 @@ function renderPageBar() {
 		const here = page.id === B.playerPage;
 		const button = el("button", here ? "player-here" : "", page.label);
 		button.type = "button";
+		button.dataset.page = page.id;
 		button.setAttribute("aria-pressed", String(page.view === B.layout.view));
 		if (here) button.title = "You are here";
 		button.addEventListener("click", () => pickPage(page));

@@ -50,7 +50,7 @@ export function problems({ toggle = "", camera = "" } = {}) {
 			"To start over, click “Reset page” in edit mode. The page then looks like it did when you installed Starboard.",
 		] },
 		{ title: "How do I use Starboard on my tablet or phone?", text: [
-			"Turn on access in Settings under “Tablet and phone” and restart Starboard. Then open the link shown there on your tablet or phone.",
+			"Turn on access in Settings under “Tablet and phone” and click “Restart now”. Then scan the QR code there with the camera of your tablet or phone.",
 			"Both devices have to be in the same home network.",
 		], go: { label: "Open these settings", view: "settings", card: "settings_lan" } },
 		{ title: "Icons are missing or look wrong", text: [
@@ -68,6 +68,6 @@ export const PAGES = [
 	["info", "Live information about you and your ship, for example health, fuel, speed and location. You decide which tiles you want to see."],
 	["overlay", "The overlay shows tiles on top of the game while you play. Here you choose the tiles and where they appear."],
 	["map", "A map of the star systems. It shows the last place you visited, and you can look up planets, moons and stations."],
-	["history", "Your past play sessions with their flights, contracts, kills and money. All of this stays on your PC."],
+	["history", "Your past play sessions with their flights, contracts, kills and money, and a list of your blueprints. All of this stays on your PC."],
 	["settings", "The connection to your game, colours, keys, and Starboard on other devices."],
 ];

@@ -71,6 +71,7 @@ def test_default_contents():
 	assert tiles["on_foot"][0] == "position"
 	assert set(tiles["scm"]) == {"shields", "flight", "fuel", "health", "location", "heart"}
 	assert set(tiles["nav"]) == {"fuel", "flight", "quantum", "health", "location", "heart"}
+	assert set(tiles["salvage"]) == {"shields", "flight", "fuel", "health", "location", "heart", "contract", "balance", "zone"}
 
 
 def on_grid(widget):
